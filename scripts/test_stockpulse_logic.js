@@ -419,3 +419,9 @@ assert.ok(html.includes('action==="review-draft"')&&html.includes('type:"textare
 assert.ok(html.includes('createPurchaseOrder(t.sku,t.id)')&&!html.includes("activeAutomationTaskId"),"purchase approval must bind to the exact task and cancellation must not leave a stale task pointer");
 assert.ok(html.includes("duplicados evitados")&&html.includes("suppressed"),"automation run history should disclose deduplicated signals");
 console.log("STOCKPULSE automation tests passed: deduplication, cooldown, date validation, custom rules and approval-safe actions.");
+
+assert.ok(html.includes("Object.assign(active,c,{id:active.id,status:active.status")&&html.includes("draftNeedsReview=true"),"active signals should refresh their evidence without losing workflow state and stale drafts must be flagged");
+assert.ok(html.includes('if(pending<=0){toast("El pedido ya no tiene unidades pendientes; vuelve a analizar las operaciones.")'),"supplier follow-up drafts must revalidate outstanding quantities");
+assert.ok(html.includes("state.customAutomationRules.push(rule)")&&html.includes('rule.enabled=rule.enabled===false'),"custom rules should be persisted and pausable");
+assert.ok(html.includes('task.type==="custom_rule"&&task.actionType==="prepare_order"'),"custom replenishment approval must remain linked to its exact source task");
+assert.ok(html.includes('draft.status="draft";task.draftNeedsReview=false'),"reviewing an updated draft should clear its stale-data warning");
