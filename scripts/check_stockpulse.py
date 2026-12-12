@@ -98,7 +98,7 @@ for required_path in [integration_function, integration_migration, integration_d
     if not required_path.exists():
         raise SystemExit("Missing integration implementation file: " + str(required_path))
 integration_source = integration_function.read_text(encoding="utf-8")
-for marker in ["AES-GCM", "INTEGRATION_ENCRYPTION_KEY", "integration_credentials", "connect_woocommerce", "sync_woocommerce", "connect_slack", "test_slack", 'redirect: "error"', "AbortSignal.timeout", "workspace_snapshots", "snapshot.version", "consumer_secret", "hooks.slack.com", "connect_shopify", "sync_shopify", "connect_teams", "test_teams", "connect_google_sheets", "sync_google_sheets", "googleAccessToken", "spreadsheets.readonly", "validSpreadsheetId", "memberAuthorized"]:
+for marker in ["AES-GCM", "INTEGRATION_ENCRYPTION_KEY", "integration_credentials", "connect_woocommerce", "sync_woocommerce", "connect_slack", "test_slack", 'redirect: "error"', "AbortSignal.timeout", "workspace_snapshots", "snapshot.version", "consumer_secret", "hooks.slack.com", "connect_shopify", "sync_shopify", "connect_teams", "test_teams", "connect_google_sheets", "sync_google_sheets", "googleAccessToken", "spreadsheets.readonly", "validSpreadsheetId", "memberAuthorized", "scheduledIntegrationSync", "AUTOMATION_CRON_SECRET", "x-cron-secret"]:
     if marker not in integration_source:
         raise SystemExit("Missing secure integration marker: " + marker)
 integration_sql = integration_migration.read_text(encoding="utf-8")
@@ -127,6 +127,14 @@ if missing_task_approval:
 missing_cloud_ui = [item for item in required_cloud_ui if item not in cloud_ui]
 if missing_cloud_ui:
     raise SystemExit("Missing cloud automation UI safeguards: " + ", ".join(missing_cloud_ui))
+
+integration_scheduler = ROOT / ".github" / "workflows" / "stockpulse-integration-sync.yml"
+if not integration_scheduler.exists():
+    raise SystemExit("Missing hourly integration sync workflow")
+integration_scheduler_text = integration_scheduler.read_text(encoding="utf-8")
+for marker in ['cron: "15 * * * *"', "SUPABASE_URL", "AUTOMATION_CRON_SECRET", "/functions/v1/integration-hub", "x-cron-secret"]:
+    if marker not in integration_scheduler_text:
+        raise SystemExit("Missing hourly integration sync workflow marker: " + marker)
 
 scheduler_workflow = ROOT / ".github" / "workflows" / "stockpulse-automation-scheduler.yml"
 scheduler_doc = ROOT / "docs" / "AUTOMATION_SCHEDULER_SETUP.md"
