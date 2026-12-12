@@ -420,7 +420,7 @@ async function wooSync(db: any, orgId: string, userId: string, connectionId: str
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
-  let db: any = null, orgId = "", connectionId = "";
+  let db: any = null, orgId = "", connectionId = "", memberAuthorized = false;
   try {
     const url = Deno.env.get("SUPABASE_URL"), anon = Deno.env.get("SUPABASE_ANON_KEY"), service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !anon || !service) throw new Error("Supabase server credentials are not configured.");
@@ -495,7 +495,7 @@ Deno.serve(async (req: Request) => {
     throw new Error("Unsupported integration action.");
   } catch (error) {
     const message = safeError(error);
-    if (db && orgId && connectionId) {
+    if (db && memberAuthorized && orgId && connectionId) {
       await db.from("integration_connections").update({ last_error: message, updated_at: new Date().toISOString() })
         .eq("organization_id", orgId).eq("id", connectionId);
     }
