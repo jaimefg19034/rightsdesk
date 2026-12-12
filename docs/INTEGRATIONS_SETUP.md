@@ -15,7 +15,7 @@ This guide covers five server-side connectors: WooCommerce (read-only catalog, s
 
 ## Deployment prerequisites
 
-Deployment status (12 Dec 2026): the core migrations and `secure_integration_credentials` migration are present in the connected Supabase project; `integration-hub` (JWT verification enabled) and `run-automations` (JWT verification disabled, with its own cron-secret check) are deployed and ACTIVE. The credential table was verified with RLS enabled, no SELECT for `anon` or `authenticated`, and SELECT reserved for `service_role`. The encryption secret and provider-specific credentials still need to be configured and tested before any external connection can be called operational.
+Deployment status (12 Dec 2026): the core migrations and `secure_integration_credentials` migration are present in the connected Supabase project; `integration-hub` (gateway JWT verification disabled so it can accept scheduled calls; the function validates user JWTs itself and requires `AUTOMATION_CRON_SECRET` for scheduled sync) and `run-automations` (JWT verification disabled, with its own cron-secret check) are deployed and ACTIVE. The credential table was verified with RLS enabled, no SELECT for `anon` or `authenticated`, and SELECT reserved for `service_role`. The encryption secret and provider-specific credentials still need to be configured and tested before any external connection can be called operational.
 
 1. Confirm the already-applied core STOCKPULSE migrations are present:
    - `202612070001_stockpulse_saas_core.sql`
@@ -33,7 +33,7 @@ Deployment status (12 Dec 2026): the core migrations and `secure_integration_cre
    supabase functions deploy integration-hub
    supabase functions deploy run-automations --no-verify-jwt
    ```
-   Keep JWT verification enabled for `integration-hub`. The function validates the user's session and organization role itself as a second check.
+   Keep the function's internal `auth.getUser()` and organization-role checks intact. Gateway JWT verification is disabled to permit the scheduled sync workflow; cron requests are accepted only with `x-cron-secret` matching `AUTOMATION_CRON_SECRET`.
 6. Confirm the secret is saved, then check Edge Function logs before testing with a real store.
 
 ## Connect WooCommerce
@@ -59,7 +59,7 @@ If a SKU is absent, STOCKPULSE assigns a stable `WC-<product id>` fallback. New 
 
 - Microsoft 365 / OneDrive, Xero and QuickBooks still require OAuth implementations and provider app registration. The current Excel / CSV workflow is local file import/export, not OneDrive OAuth sync.
 - WooCommerce is currently read-only. Purchase-order creation, stock adjustments and fulfilment actions are not sent back to WooCommerce.
-- Sync is manual on demand at present; scheduled sync, webhook-triggered sync, incremental cursors and conflict resolution are future work.
+- Commerce and Google Sheets sync can be run manually from Integraciones and are also included in an hourly GitHub Actions workflow. The workflow requires `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` GitHub Actions secrets. Provider webhooks, incremental cursors and cross-system conflict resolution remain future work.
 - No OAuth app registration or public marketplace listing has been completed.
 - The encryption key must be backed up securely. Rotating it requires a controlled re-encryption of existing credentials before the old key is retired.
 
@@ -104,3 +104,8 @@ Google Sheets uses a Google service account (not interactive OAuth) and has a re
 6. Use **Sincronizar** to import up to 2,000 rows into the cloud snapshot. This is a one-way, read-only import. STOCKPULSE does not modify the source spreadsheet.
 
 Security note: service-account JSON includes a private key. It is sent only to the authenticated Edge Function, encrypted at rest using `INTEGRATION_ENCRYPTION_KEY`, and cleared from the form after a successful connection. Never place it in a public sheet or chat.
+
+
+## Scheduled synchronization
+
+The workflow `.github/workflows/stockpulse-integration-sync.yml` requests a sync every hour and can also be started manually from GitHub Actions. It processes connected WooCommerce, Shopify and Google Sheets connections sequentially. A failure on one connection is recorded in that connection's `last_error` and does not stop the remaining providers. It uses the same `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` GitHub Actions secrets as the cloud automation scheduler. The Edge Function accepts the cron path only when the header matches the server-side secret; ordinary app requests still require a valid Supabase user session and organization role.
