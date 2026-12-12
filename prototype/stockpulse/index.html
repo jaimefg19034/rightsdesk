@@ -1751,7 +1751,7 @@ function configureBusinessProfile(profile){
  if(!allowed.includes(profile))throw new Error("Tipo de empresa no válido.");
  const resetDemoData=isUntouchedDemoWorkspace();
  if(resetDemoData){
-  state={businessProfile:profile,warehouse:null,warehouses:[],products:[],suppliers:[],decisions:{},history:[],salesHistory:[],salesOrders:[],purchaseOrders:[],purchaseInvoices:[],operatingExpenses:[],cashMovements:[],salesCoverage:null,inventorySnapshots:[],stockMovements:[],automationTasks:[],automationRuns:[],automationDrafts:[],automationSettings:{replenishment:true,lateOrders:true,supplierRisk:true,excessStock:true,dataQuality:true}};
+  state={businessProfile:profile,warehouse:null,warehouses:[],products:[],suppliers:[],decisions:{},history:[],salesHistory:[],salesOrders:[],purchaseOrders:[],purchaseInvoices:[],operatingExpenses:[],cashMovements:[],salesCoverage:null,inventorySnapshots:[],stockMovements:[],automationTasks:[],automationRuns:[],automationDrafts:[],customAutomationRules:[],automationSettings:{replenishment:true,lateOrders:true,supplierRisk:true,excessStock:true,dataQuality:true}};
  }else state.businessProfile=profile;
  save();
  return {businessProfile:profile,resetDemoData};
