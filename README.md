@@ -18,6 +18,7 @@ It is not a replacement for POS, accounting, ecommerce or ERP systems. The initi
 - [CEO and company operating model](company/OPERATING_MODEL.md)
 - [Build and validation board](TASKS.md)
 - [Scheduled cloud automation setup](docs/AUTOMATION_SCHEDULER_SETUP.md)
+- [External integrations setup and security](docs/INTEGRATIONS_SETUP.md)
 
 ## Demo and current capabilities
 
@@ -29,7 +30,7 @@ Purchasing recommendations and purchase-order/receipt workflows with human revie
 
 The demand baseline is transparent and is not a validated machine-learning forecast. The local prototype stores its data in this browser.
 
-A Supabase multi-tenant foundation and cloud automation functions exist in the repository. A daily GitHub Actions scheduler is prepared, but it is not operational until the database migrations are applied, the `run-automations` Edge Function is deployed, and the `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` GitHub Actions secrets are configured as documented in [the scheduler setup guide](docs/AUTOMATION_SCHEDULER_SETUP.md). Cloud persistence, scheduled execution, email, billing and external integrations must not be presented as live until each service is configured and tested. Stripe, Resend and external integrations are not yet configured.
+A Supabase multi-tenant foundation and cloud automation functions exist in the repository. A daily GitHub Actions scheduler is prepared, but it is not operational until the database migrations are applied, the `run-automations` Edge Function is deployed, and the `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` GitHub Actions secrets are configured as documented in [the scheduler setup guide](docs/AUTOMATION_SCHEDULER_SETUP.md). Cloud persistence, scheduled execution, email, billing and external integrations must not be presented as live until each service is configured and tested. The first external connectors are implemented in code for WooCommerce (read-only catalog, stock and order import) and Slack (explicit test messages plus exception notifications when the cloud engine creates tasks). They require the secure credential migration, the `integration-hub` Edge Function, and the `INTEGRATION_ENCRYPTION_KEY` secret before they can be used. See [the integrations setup guide](docs/INTEGRATIONS_SETUP.md). Shopify, Microsoft Teams, Google Sheets, Xero and QuickBooks remain planned, not live.
 
 ## Product thesis
 
