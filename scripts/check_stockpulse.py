@@ -74,10 +74,16 @@ automation_function = ROOT / "supabase" / "functions" / "run-automations" / "ind
 if not automation_function.exists():
     raise SystemExit("Missing cloud automation function")
 cloud_source = automation_function.read_text(encoding="utf-8")
-required_cloud = ["dataQuality", "data_quality", "dedupeSince", "complete_product_data", "n(supplier?.lead)"]
+required_cloud = ["dataQuality", "data_quality", "dedupeSince", "complete_product_data", "n(supplier?.lead)", 'req.method==="OPTIONS"', "staleRunning", "15*60*1000"]
 missing_cloud = [item for item in required_cloud if item not in cloud_source]
 if missing_cloud:
     raise SystemExit("Missing cloud automation safeguards: " + ", ".join(missing_cloud))
+
+cloud_ui = (ROOT / "prototype" / "stockpulse" / "saas.js").read_text(encoding="utf-8")
+required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube primero el espacio de trabajo", "result.scanned"]
+missing_cloud_ui = [item for item in required_cloud_ui if item not in cloud_ui]
+if missing_cloud_ui:
+    raise SystemExit("Missing cloud automation UI safeguards: " + ", ".join(missing_cloud_ui))
 
 if "SUPABASE_SERVICE_ROLE_KEY" in browser_scripts or "service_role" in browser_scripts.lower():
     raise SystemExit("A service-role secret must never appear in browser JavaScript")
