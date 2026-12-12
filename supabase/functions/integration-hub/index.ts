@@ -393,7 +393,7 @@ async function microsoftOneDriveSync(db:any,orgId:string,userId:string|null,conn
   if(saveError)throw saveError;if(!saved)throw new Error("La copia cloud cambió durante la sincronización. Vuelve a intentarlo.");
   const now=new Date().toISOString();await db.from("integration_connections").update({last_synced_at:now,last_error:null,updated_at:now}).eq("organization_id",orgId).eq("id",connectionId);
   await db.from("activity_events").insert({organization_id:orgId,actor_id:userId,event_type:"integration_sync_completed",entity_type:"integration_connection",entity_id:connectionId,summary:"Excel Online sincronizado: "+(created+updated)+" productos",metadata:{provider:"microsoft_onedrive",created,updated,snapshot_version:nextVersion,worksheet:sheetName}});
-  return {created,updated,rows:Math.min(values.length-1,2000),worksheet:worksheet.name,snapshot_version:nextVersion,note:"Importación unidireccional de solo lectura; STOCKPULSE no modifica el libro original."};
+  return {created,updated,rows:Math.min(values.length-1,2000),worksheet:sheetName,snapshot_version:nextVersion,note:"Importación unidireccional de solo lectura; STOCKPULSE no modifica el libro original."};
 }
 
 function validTeamsWebhook(raw: string): URL {
