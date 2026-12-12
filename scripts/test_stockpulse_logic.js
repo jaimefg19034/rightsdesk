@@ -287,6 +287,56 @@ assert.equal(context.openFinancialBalances().some(x=>x.type==="sale"),false,"ful
 console.log("STOCKPULSE receivables/payables tests passed: partial settlement, pending reservations and fully settled records.");
 
 
+const lifecycleStart=serviceSource.indexOf("function canTransitionTaskStatus(");
+const lifecycleEnd=serviceSource.indexOf("\\nfunction projectEconomicsSummary(",lifecycleStart);
+assert.ok(lifecycleStart>=0&&lifecycleEnd>lifecycleStart,"project lifecycle helpers should be present and independently testable");
+const lifecycleContext={};vm.createContext(lifecycleContext);
+vm.runInContext(serviceSource.slice(lifecycleStart,lifecycleEnd)+"\\nthis.canTransitionTaskStatus=canTransitionTaskStatus;this.projectLifecycleSummary=projectLifecycleSummary;",lifecycleContext);
+const completedProject={id:"P1",status:"Completado"},activeProject={id:"P2",status:"En curso"};
+assert.equal(lifecycleContext.canTransitionTaskStatus(completedProject,"Hecha","Por hacer"),false,"closed projects must not silently reopen completed tasks");
+assert.equal(lifecycleContext.canTransitionTaskStatus(completedProject,"Por hacer","En curso"),false,"closed projects must not restart unfinished work without reactivation");
+assert.equal(lifecycleContext.canTransitionTaskStatus(completedProject,"Por hacer","Hecha"),true,"operators must be able to finish residual tasks after project closure");
+assert.equal(lifecycleContext.canTransitionTaskStatus(completedProject,"Por hacer","Por hacer"),true,"editing task details without changing its state remains possible");
+assert.equal(lifecycleContext.canTransitionTaskStatus(activeProject,"Hecha","Por hacer"),true,"active projects may reopen completed tasks");
+const lifecycle=lifecycleContext.projectLifecycleSummary(
+ {id:"P1",status:"Completado"},
+ [
+  {id:"T1",projectId:"P1",status:"Bloqueada",dueDate:"2026-12-01"},
+  {id:"T2",projectId:"P1",status:"En curso",dueDate:"2026-12-20"},
+  {id:"T3",projectId:"P1",status:"Hecha",dueDate:"2026-12-01"},
+  {id:"T4",projectId:"P2",status:"Por hacer",dueDate:"2026-12-01"}
+ ],
+ [
+  {id:"I1",projectId:"P1",amount:1000,dueDate:"2026-12-01",status:"Emitida"},
+  {id:"I2",projectId:"P1",amount:200,dueDate:"2026-12-01",status:"Anulada"},
+  {id:"I3",projectId:"P1",amount:200,dueDate:"2026-12-20",status:"Emitida"}
+ ],
+ [
+  {id:"E1",projectId:"P1",amount:150,paymentStatus:"Pendiente"},
+  {id:"E2",projectId:"P1",amount:50},
+  {id:"E3",projectId:"P2",amount:900,paymentStatus:"Pendiente"}
+ ],
+ [
+  {id:"C1",linkedType:"service_invoice",linkedId:"I1",amount:400,status:"Confirmado"},
+  {id:"C2",linkedType:"service_invoice",linkedId:"I1",amount:150,status:"Pendiente"},
+  {id:"C3",linkedType:"service_invoice",linkedId:"I3",amount:200,status:"Confirmado"},
+  {id:"C4",linkedType:"sale",linkedId:"I1",amount:500,status:"Confirmado"}
+ ],
+ "2026-12-12"
+);
+assert.equal(lifecycle.openTasks,2,"project snapshot should count only its own unfinished tasks");
+assert.equal(lifecycle.blockedTasks,1,"blocked tasks should remain separately visible");
+assert.equal(lifecycle.overdueTasks,1,"only overdue unfinished tasks should be flagged");
+assert.equal(lifecycle.openInvoices,1,"fully collected invoices and voided invoices must not remain open");
+assert.equal(lifecycle.overdueInvoices,1,"overdue receivables should exclude pending reservations and voided invoices");
+assert.equal(lifecycle.receivable,600,"open receivables should subtract confirmed collections only");
+assert.equal(lifecycle.pendingCollections,150,"pending cash reservations should remain separate");
+assert.equal(lifecycle.costsPending,150,"pending project costs should be isolated");
+assert.equal(lifecycle.costsUnclassified,50,"legacy project costs without a payment state should remain unclassified");
+assert.equal(lifecycle.closedProjectHasOpenTasks,true,"closed projects with unfinished tasks should be visibly flagged");
+assert.ok(serviceSource.includes("projectLifecycleSummary(p,tasks,state.serviceInvoices,state.operatingExpenses,state.cashMovements,today())"),"project list should combine task, invoice, collection and cost context");
+assert.ok(serviceSource.includes("No puedes reabrir una tarea de un proyecto completado o cancelado"),"task quick actions should guard closed-project reopening");
+
 const economicsStart = serviceSource.indexOf("function projectEconomicsSummary(");
 const economicsEnd = serviceSource.indexOf("\nfunction render()", economicsStart);
 assert.ok(economicsStart >= 0 && economicsEnd > economicsStart, "project economics helper should be present and independently testable");
