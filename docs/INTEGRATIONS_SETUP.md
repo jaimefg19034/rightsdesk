@@ -88,10 +88,10 @@ If a SKU is absent, STOCKPULSE assigns a stable `WC-<product id>` fallback. New 
 1. Create an incoming webhook using Teams Workflows for the target channel.
 2. Paste the generated HTTPS webhook URL in STOCKPULSE → Integraciones.
 3. Use **Enviar prueba** from the connection list.
-4. Teams webhook notifications are not yet dispatched by the cloud automation engine; only the explicit test message is implemented.
+4. When a cloud automation run creates new exception tasks, the engine also sends a summary to the connected Teams webhook. Delivery failures are reported in the run result and do not cancel the scan.
 
 ### Still not implemented
-Google Sheets and Excel/OneDrive require a complete Google/Microsoft OAuth consent flow, token refresh, tenant/user consent and provider app registration. Xero and QuickBooks require OAuth, tenant/company selection and explicit accounting scopes. Do not paste access tokens or client secrets into support chat. These connectors must not be described as available until the full OAuth lifecycle and sync paths are implemented and tested.
+Google Sheets uses a Google service account (not interactive OAuth) and has a read-only sync path. Excel/OneDrive requires Microsoft Graph OAuth, tenant/user consent and provider app registration. Xero and QuickBooks require OAuth, tenant/company selection and explicit accounting scopes. Do not paste access tokens or client secrets into support chat. Do not describe the latter three as available until the full OAuth lifecycle and sync paths are implemented and tested.
 
 
 ## Google Sheets (service account, read-only)
