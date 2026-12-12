@@ -425,3 +425,50 @@ assert.ok(html.includes('if(pending<=0){toast("El pedido ya no tiene unidades pe
 assert.ok(html.includes("state.customAutomationRules.push(rule)")&&html.includes('rule.enabled=rule.enabled===false'),"custom rules should be persisted and pausable");
 assert.ok(html.includes('task.type==="custom_rule"&&task.actionType==="prepare_order"'),"custom replenishment approval must remain linked to its exact source task");
 assert.ok(html.includes('draft.status="draft";task.draftNeedsReview=false'),"reviewing an updated draft should clear its stale-data warning");
+
+
+const automationStart=html.indexOf("const automationRuleCatalog=["),automationEnd=html.indexOf("\\nfunction renderAutomationCenter(",automationStart);
+assert.ok(automationStart>=0&&automationEnd>automationStart,"local automation engine should be independently executable");
+const automationState={
+ products:[{id:"P1",sku:"SKU-1",name:"Producto bajo umbral",stock:5,supplier:"Proveedor A"}],
+ purchaseOrders:[{id:"PO1",orderRef:"PO-1",supplier:"Proveedor A",sku:"SKU-1",productName:"Producto",quantity:10,acceptedQty:2,expectedDate:yesterday}],
+ suppliers:[{id:"S1",name:"Proveedor A",reliability:70,orders:10,late:3}],
+ serviceTasks:[{id:"T1",projectId:"PR1",title:"Entrega atrasada",status:"En curso",dueDate:yesterday}],
+ serviceEngagements:[{id:"PR1",title:"Proyecto activo",status:"En curso"}],
+ serviceInvoices:[{id:"I1",invoiceNumber:"F-001",amount:100,dueDate:yesterday,status:"Emitida",customerName:"Cliente"}],
+ cashMovements:[{id:"C1",linkedType:"service_invoice",linkedId:"I1",amount:20,status:"Confirmado"},{id:"C2",linkedType:"service_invoice",linkedId:"I1",amount:30,status:"Pendiente"}],
+ automationTasks:[],automationRuns:[],automationDrafts:[],history:[],
+ automationSettings:{replenishment:false,lateOrders:false,supplierRisk:false,excessStock:false,dataQuality:false,serviceTasks:false,serviceDeadlines:false,serviceReceivables:false},
+ customAutomationRules:[
+  {id:"R1",name:"Stock mínimo",trigger:"stock_below",threshold:10,action:"prepare_order",enabled:true},
+  {id:"R2",name:"Entrega vencida",trigger:"late_purchase",action:"draft_followup",enabled:true},
+  {id:"R3",name:"Riesgo proveedor",trigger:"supplier_reliability",threshold:80,action:"review",enabled:true},
+  {id:"R4",name:"Tarea vencida",trigger:"overdue_service_task",action:"review",enabled:true},
+  {id:"R5",name:"Factura vencida",trigger:"overdue_invoice",action:"review",enabled:true},
+  {id:"R6",name:"Regla pausada",trigger:"stock_below",threshold:100,action:"review",enabled:false}
+ ]
+};
+const automationContext={state:automationState,Date,Math,isoToday:()=>today,orderOutstanding:o=>Math.max(0,Number(o.quantity||0)-Number(o.acceptedQty||0)),calc:()=>({status:"healthy",qty:0,cover:10}),num:(v,d=1)=>Number(v||0).toFixed(d),money:v=>"€"+Number(v||0).toFixed(0),save:()=>{},toast:()=>{}};
+vm.createContext(automationContext);
+vm.runInContext(html.slice(automationStart,automationEnd)+"\\nthis.runAutomationScan=runAutomationScan;",automationContext);
+const firstRun=automationContext.runAutomationScan();
+assert.equal(firstRun.matched,5,"all five enabled custom triggers should generate one signal each");
+assert.equal(firstRun.created,5,"first scan should create five tasks");
+assert.equal(firstRun.suppressed,0,"first scan should not suppress new tasks");
+const stockTask=automationState.automationTasks.find(x=>x.fingerprint==="custom:R1:P1");
+assert.equal(stockTask.actionType,"prepare_order","stock automation should retain its approved purchase action");
+const deliveryTask=automationState.automationTasks.find(x=>x.fingerprint==="custom:R2:PO1");
+assert.equal(deliveryTask.actionType,"draft_followup","late purchase automation should retain its draft action");
+const invoiceTask=automationState.automationTasks.find(x=>x.fingerprint==="custom:R5:I1");
+assert.ok(invoiceTask.description.includes("€80"),"invoice automation should subtract confirmed collections but not pending reservations");
+const secondRun=automationContext.runAutomationScan();
+assert.equal(secondRun.matched,5,"second scan should still report the five current signals");
+assert.equal(secondRun.created,0,"second scan must not create duplicates");
+assert.equal(secondRun.suppressed,5,"second scan should report all five suppressed duplicates");
+const completedTask=automationState.automationTasks.find(x=>x.fingerprint==="custom:R3:S1");
+completedTask.status="completed";completedTask.completedAt=new Date(Date.now()-8*86400000).toISOString();
+const thirdRun=automationContext.runAutomationScan();
+assert.equal(thirdRun.created,1,"a signal may be recreated after the closed-task cooldown expires");
+assert.equal(thirdRun.suppressed,4,"other active signals must remain deduplicated");
+assert.equal(automationState.automationTasks.filter(x=>x.fingerprint==="custom:R3:S1").length,2,"recreated signal should preserve the old history and create a new task");
+console.log("STOCKPULSE automation engine integration tests passed: five custom triggers, human-approved actions, partial collection logic and repeat-scan deduplication.");
