@@ -28,7 +28,7 @@ Deployment status (12 Dec 2026): the core migrations and `secure_integration_cre
    openssl rand -base64 32
    ```
 4. Add the result as the Supabase Edge Function secret `INTEGRATION_ENCRYPTION_KEY` in [Supabase Function Secrets](https://supabase.com/dashboard/project/jwadsnhuoiqrrmesmsth/functions/secrets). Never commit the value or paste it into browser configuration. The deployment tool used for this project does not expose a secret-write operation, so this one-time secret entry must be done in the dashboard.
-5. The functions are already deployed and ACTIVE. Redeploy only after changing their source:
+5. The `integration-hub`, `run-automations` and `microsoft-oauth` functions are deployed and ACTIVE. `integration-hub` and `microsoft-oauth` have gateway JWT verification disabled because they validate user JWTs internally and also accept their respective signed/secret-protected callback paths. Redeploy only after changing their source:
    ```sh
    supabase functions deploy integration-hub
    supabase functions deploy run-automations --no-verify-jwt
