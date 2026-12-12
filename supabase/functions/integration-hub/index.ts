@@ -1,0 +1,301 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const allowedOrigin = Deno.env.get("APP_BASE_URL") || "*";
+const cors = {
+  "Access-Control-Allow-Origin": allowedOrigin,
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Vary": "Origin",
+};
+const json = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: cors });
+const text = (value: unknown) => String(value ?? "").trim();
+const safeError = (error: unknown) =>
+  error instanceof Error ? error.message.slice(0, 400) : "Unexpected integration error";
+
+function decodeBase64(value: string): Uint8Array {
+  const raw = atob(value);
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+function encodeBase64(value: Uint8Array): string {
+  let binary = "";
+  for (const byte of value) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+async function cryptoKey() {
+  const encoded = Deno.env.get("INTEGRATION_ENCRYPTION_KEY") || "";
+  const bytes = decodeBase64(encoded);
+  if (bytes.length !== 32) throw new Error("INTEGRATION_ENCRYPTION_KEY must be a base64-encoded 32-byte key");
+  return crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function encryptSecret(value: unknown): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await cryptoKey();
+  const clear = new TextEncoder().encode(JSON.stringify(value));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, clear);
+  return "v1." + encodeBase64(iv) + "." + encodeBase64(new Uint8Array(cipher));
+}
+async function decryptSecret(value: string): Promise<any> {
+  const [version, ivText, cipherText] = value.split(".");
+  if (version !== "v1" || !ivText || !cipherText) throw new Error("Unsupported encrypted credential format");
+  const clear = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: decodeBase64(ivText) },
+    await cryptoKey(),
+    decodeBase64(cipherText),
+  );
+  return JSON.parse(new TextDecoder().decode(clear));
+}
+function validStoreUrl(raw: string): URL {
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+    throw new Error("La tienda debe usar una URL HTTPS válida, sin credenciales ni parámetros.");
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
+      host.endsWith(".internal") || host.endsWith(".test") || host === "metadata.google.internal" ||
+      /^127\./.test(host) || host === "0.0.0.0" || host === "::1" ||
+      /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host))
+    throw new Error("La URL de la tienda no puede apuntar a una dirección local o privada.");
+  return url;
+}
+async function assertPublicDns(host: string) {
+  const records = await Promise.all([
+    Deno.resolveDns(host, "A").catch(() => [] as string[]),
+    Deno.resolveDns(host, "AAAA").catch(() => [] as string[]),
+  ]);
+  const ips = records.flat();
+  if (!ips.length) throw new Error("No se pudo resolver el dominio de la tienda.");
+  const privateV4 = (ip: string) => /^127\.|^10\.|^192\.168\.|^169\.254\.|^0\.|^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+  const privateV6 = (ip: string) => ip === "::1" || ip === "::" || /^f[cd]/i.test(ip) || /^fe[89ab]/i.test(ip);
+  if (ips.some((ip) => privateV4(ip) || privateV6(ip)))
+    throw new Error("El dominio de la tienda resuelve a una dirección privada; conexión bloqueada.");
+}
+async function fetchWoo(url: URL, key: string, secret: string, resource: string, page: number) {
+  const endpoint = new URL(url.toString());
+  endpoint.pathname = endpoint.pathname.replace(/\/$/, "") + "/wp-json/wc/v3/" + resource;
+  endpoint.search = new URLSearchParams({ per_page: "100", page: String(page), orderby: "id", order: "asc" }).toString();
+  const response = await fetch(endpoint, {
+    headers: { Authorization: "Basic " + btoa(key + ":" + secret), Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(20000),
+  });
+  const body = await response.text();
+  if (!response.ok) throw new Error("WooCommerce " + resource + " devolvió HTTP " + response.status + ": " + body.slice(0, 180));
+  let data: any;
+  try { data = JSON.parse(body); } catch { throw new Error("WooCommerce devolvió una respuesta no JSON."); }
+  if (!Array.isArray(data)) throw new Error("Respuesta inesperada de WooCommerce.");
+  return data;
+}
+async function fetchWooPages(url: URL, key: string, secret: string, resource: string) {
+  const all: any[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const rows = await fetchWoo(url, key, secret, resource, page);
+    all.push(...rows);
+    if (rows.length < 100) break;
+  }
+  return all;
+}
+function asDate(value: unknown) {
+  const raw = text(value);
+  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
+}
+async function saveConnection(db: any, orgId: string, provider: string, displayName: string, secret: unknown, scopes: string[]) {
+  const { data: row, error } = await db.from("integration_connections")
+    .upsert({
+      organization_id: orgId, provider, display_name: displayName,
+      status: "connected", granted_scopes: scopes, last_error: null, updated_at: new Date().toISOString(),
+    }, { onConflict: "organization_id,provider,display_name" })
+    .select("id,provider,display_name,status,last_synced_at,updated_at").single();
+  if (error) throw error;
+  const ciphertext = await encryptSecret(secret);
+  const { error: secretError } = await db.from("integration_credentials").upsert({
+    organization_id: orgId, connection_id: row.id, secret_ciphertext: ciphertext, key_version: 1, updated_at: new Date().toISOString(),
+  }, { onConflict: "organization_id,connection_id" });
+  if (secretError) throw secretError;
+  await db.from("integration_connections").update({ secret_reference: "integration_credentials:" + row.id }).eq("organization_id", orgId).eq("id", row.id);
+  return row;
+}
+async function loadCredential(db: any, orgId: string, connectionId: string) {
+  const { data: row, error } = await db.from("integration_connections")
+    .select("id,provider,display_name,status").eq("organization_id", orgId).eq("id", connectionId).single();
+  if (error) throw error;
+  const { data: secret, error: secretError } = await db.from("integration_credentials")
+    .select("secret_ciphertext").eq("organization_id", orgId).eq("connection_id", connectionId).single();
+  if (secretError) throw secretError;
+  return { row, secret: await decryptSecret(secret.secret_ciphertext) };
+}
+async function wooConnect(input: any, db: any, orgId: string) {
+  const url = validStoreUrl(text(input.store_url));
+  await assertPublicDns(url.hostname);
+  const key = text(input.consumer_key), secret = text(input.consumer_secret);
+  if (!key.startsWith("ck_") || !secret.startsWith("cs_")) throw new Error("Introduce una Consumer Key y Consumer Secret válidas de WooCommerce.");
+  const probe = await fetchWoo(url, key, secret, "products", 1);
+  const displayName = text(input.display_name) || url.hostname;
+  const row = await saveConnection(db, orgId, "woocommerce", displayName, {
+    store_url: url.toString().replace(/\/$/, ""), consumer_key: key, consumer_secret: secret,
+  }, ["read:products", "read:orders"]);
+  return { connection: row, store: url.hostname, sample_products: probe.length };
+}
+async function slackConnect(input: any, db: any, orgId: string) {
+  const webhook = new URL(text(input.webhook_url));
+  if (webhook.protocol !== "https:" || webhook.hostname !== "hooks.slack.com" ||
+      !/^\/services\/[A-Z0-9]+\/[A-Z0-9]+\/[A-Za-z0-9]+$/.test(webhook.pathname))
+    throw new Error("Introduce una URL válida de Slack Incoming Webhooks.");
+  const displayName = text(input.display_name) || "Slack";
+  const row = await saveConnection(db, orgId, "slack", displayName, { webhook_url: webhook.toString() }, ["incoming-webhook"]);
+  return { connection: row };
+}
+async function wooSync(db: any, orgId: string, userId: string, connectionId: string) {
+  const { row, secret } = await loadCredential(db, orgId, connectionId);
+  if (row.provider !== "woocommerce" || row.status !== "connected") throw new Error("La conexión seleccionada no es una tienda WooCommerce activa.");
+  const url = validStoreUrl(secret.store_url);
+  await assertPublicDns(url.hostname);
+  const [remoteProducts, remoteOrders] = await Promise.all([
+    fetchWooPages(url, secret.consumer_key, secret.consumer_secret, "products"),
+    fetchWooPages(url, secret.consumer_key, secret.consumer_secret, "orders"),
+  ]);
+  const { data: snapshot, error: snapshotError } = await db.from("workspace_snapshots")
+    .select("payload,version").eq("organization_id", orgId).maybeSingle();
+  if (snapshotError) throw snapshotError;
+  if (!snapshot?.payload) throw new Error("Sube primero una copia cloud de tu espacio de trabajo.");
+  const payload = snapshot.payload;
+  const products = Array.isArray(payload.products) ? payload.products : [];
+  const salesHistory = Array.isArray(payload.salesHistory) ? payload.salesHistory : [];
+  const bySku = new Map<string, any>(products.map((p: any) => [text(p.sku).toLowerCase(), p]));
+  const importedSku = new Map<number, string>();
+  let productCount = 0, stockCount = 0;
+  for (const remote of remoteProducts) {
+    const sku = text(remote.sku) || "WC-" + remote.id;
+    const key = sku.toLowerCase();
+    let local = bySku.get(key);
+    if (!local) {
+      local = { id: "woocommerce-" + remote.id, sku, name: text(remote.name) || sku,
+        category: (remote.categories || []).map((c: any) => c.name).filter(Boolean).join(" / "),
+        stock: remote.manage_stock && remote.stock_quantity !== null ? Math.max(0, Number(remote.stock_quantity) || 0) : 0,
+        cost: 0, price: Number(remote.price) || 0, daily: 0, lead: 0, supplier: "",
+        incoming: 0, buffer: 0, sold7: [], externalSource: "woocommerce", externalId: String(remote.id) };
+      products.push(local); bySku.set(key, local);
+    } else {
+      local.name = text(remote.name) || local.name;
+      if (remote.manage_stock && remote.stock_quantity !== null) {
+        local.stock = Math.max(0, Number(remote.stock_quantity) || 0); stockCount++;
+      }
+      if (Number(remote.price) > 0) local.price = Number(remote.price);
+      local.externalSource = "woocommerce"; local.externalId = String(remote.id);
+    }
+    importedSku.set(Number(remote.id), sku); productCount++;
+  }
+  const integrationPrefix = "woocommerce:";
+  const retainedSales = salesHistory.filter((sale: any) => !text(sale.sourceRef).startsWith(integrationPrefix));
+  const importedSales: any[] = [];
+  const last30 = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const demand = new Map<string, number>();
+  for (const order of remoteOrders) {
+    if (!["processing", "completed"].includes(text(order.status))) continue;
+    const date = asDate(order.date_created);
+    if (!date) continue;
+    for (const line of order.line_items || []) {
+      const sku = text(line.sku) || importedSku.get(Number(line.product_id)) || "";
+      const quantity = Math.max(0, Number(line.quantity) || 0);
+      if (!sku || !quantity) continue;
+      importedSales.push({ sku, date, quantity, sourceRef: integrationPrefix + order.id + ":" + line.id, source: "woocommerce" });
+      if (date >= last30) demand.set(sku, (demand.get(sku) || 0) + quantity);
+    }
+  }
+  payload.products = products;
+  payload.salesHistory = [...retainedSales, ...importedSales];
+  for (const [sku, total] of demand) {
+    const product = bySku.get(sku.toLowerCase());
+    if (product) product.daily = Math.round((total / 30) * 100) / 100;
+  }
+  const nextVersion = Number(snapshot.version || 0) + 1;
+  const { data: updated, error: updateError } = await db.from("workspace_snapshots").update({
+    payload, version: nextVersion, updated_by: userId, updated_at: new Date().toISOString(),
+  }).eq("organization_id", orgId).eq("version", snapshot.version).select("version").maybeSingle();
+  if (updateError) throw updateError;
+  if (!updated) throw new Error("La copia cloud ha cambiado durante la sincronización. Vuelve a intentarlo para no sobrescribir cambios.");
+  const syncedAt = new Date().toISOString();
+  const { error: metaError } = await db.from("integration_connections").update({
+    last_synced_at: syncedAt, last_error: null, updated_at: syncedAt,
+  }).eq("organization_id", orgId).eq("id", connectionId);
+  if (metaError) throw metaError;
+  const { error: eventError } = await db.from("activity_events").insert({
+    organization_id: orgId, actor_id: userId, event_type: "integration_sync_completed",
+    entity_type: "integration_connection", entity_id: connectionId,
+    summary: "WooCommerce sincronizado: " + productCount + " productos y " + importedSales.length + " líneas de venta",
+    metadata: { provider: "woocommerce", products: productCount, sales_lines: importedSales.length, stock_values_updated: stockCount, snapshot_version: nextVersion },
+  });
+  if (eventError) console.error("Integration audit event failed", eventError);
+  return { products: productCount, sales_lines: importedSales.length, stock_values_updated: stockCount, snapshot_version: nextVersion };
+}
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  let db: any = null, orgId = "", connectionId = "";
+  try {
+    const url = Deno.env.get("SUPABASE_URL"), anon = Deno.env.get("SUPABASE_ANON_KEY"), service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!url || !anon || !service) throw new Error("Supabase server credentials are not configured.");
+    const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+    if (!token) throw new Error("Authentication required");
+    const auth = createClient(url, anon, { global: { headers: { Authorization: "Bearer " + token } } });
+    const { data: { user }, error: authError } = await auth.auth.getUser();
+    if (authError || !user) throw new Error("Invalid session");
+    db = createClient(url, service);
+    const input = await req.json();
+    orgId = text(input.organization_id);
+    connectionId = text(input.connection_id);
+    const action = text(input.action);
+    if (!orgId) throw new Error("Organization is required.");
+    const { data: member, error: memberError } = await db.from("organization_members")
+      .select("role").eq("organization_id", orgId).eq("user_id", user.id).maybeSingle();
+    if (memberError) throw memberError;
+    if (!member) throw new Error("You are not a member of this organization.");
+    const adminOnly = ["connect_woocommerce", "connect_slack", "disconnect", "test_slack"];
+    if (adminOnly.includes(action) && !["owner", "admin"].includes(member.role))
+      throw new Error("Only an owner or admin can configure integrations.");
+    if (!["owner", "admin", "manager", "operator"].includes(member.role))
+      throw new Error("Insufficient organization permissions.");
+    if (action === "connect_woocommerce") return json({ ok: true, ...(await wooConnect(input, db, orgId)) });
+    if (action === "connect_slack") return json({ ok: true, ...(await slackConnect(input, db, orgId)) });
+    if (action === "list") {
+      const { data, error } = await db.from("integration_connections")
+        .select("id,provider,display_name,status,granted_scopes,last_synced_at,last_error,updated_at")
+        .eq("organization_id", orgId).order("created_at", { ascending: false });
+      if (error) throw error;
+      return json({ ok: true, connections: data || [] });
+    }
+    if (action === "sync_woocommerce") {
+      if (!connectionId) throw new Error("Connection is required.");
+      return json({ ok: true, result: await wooSync(db, orgId, user.id, connectionId) });
+    }
+    if (action === "test_slack") {
+      if (!connectionId) throw new Error("Connection is required.");
+      const { row, secret } = await loadCredential(db, orgId, connectionId);
+      if (row.provider !== "slack") throw new Error("This is not a Slack connection.");
+      const response = await fetch(secret.webhook_url, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "STOCKPULSE: conexión verificada. Las alertas operativas se enviarán a este canal." }),
+        redirect: "error", signal: AbortSignal.timeout(12000),
+      });
+      const result = await response.text();
+      if (!response.ok || result !== "ok") throw new Error("Slack no aceptó el mensaje de prueba: HTTP " + response.status);
+      return json({ ok: true, message: "Mensaje de prueba enviado a Slack." });
+    }
+    if (action === "disconnect") {
+      if (!connectionId) throw new Error("Connection is required.");
+      const { error } = await db.from("integration_connections").delete()
+        .eq("organization_id", orgId).eq("id", connectionId);
+      if (error) throw error;
+      return json({ ok: true, disconnected: true });
+    }
+    throw new Error("Unsupported integration action.");
+  } catch (error) {
+    const message = safeError(error);
+    if (db && orgId && connectionId) {
+      await db.from("integration_connections").update({ status: "error", last_error: message, updated_at: new Date().toISOString() })
+        .eq("organization_id", orgId).eq("id", connectionId);
+    }
+    console.error("STOCKPULSE integration-hub:", message);
+    return json({ error: message }, 400);
+  }
+});
