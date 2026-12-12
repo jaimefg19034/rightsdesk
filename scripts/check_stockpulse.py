@@ -93,7 +93,7 @@ if missing_email:
 
 cloud_ui = (ROOT / "prototype" / "stockpulse" / "saas.js").read_text(encoding="utf-8")
 required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube primero el espacio de trabajo", "result.scanned", "window.stockpulseSaasIsReady", "window.stockpulseSaasRunAutomations"]
-required_task_approval = ["select("id").maybeSingle()", "La tarea ya no está pendiente", "automation_task_approved", "automation_task_dismissed"]
+required_task_approval = ['select("id").maybeSingle()', "La tarea ya no está pendiente", "automation_task_approved", "automation_task_dismissed"]
 missing_task_approval = [item for item in required_task_approval if item not in cloud_ui]
 if missing_task_approval:
     raise SystemExit("Missing cloud task approval safeguards: " + ", ".join(missing_task_approval))
