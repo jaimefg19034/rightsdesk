@@ -3,8 +3,8 @@
 ## Product promise
 Turn operational data into prioritized, explainable work. STOCKPULSE helps an operations or purchasing manager detect exceptions, understand their impact, choose a next action, approve consequential actions and verify the outcome. It is an operations intelligence and exception-automation layer, not a replacement ERP.
 
-## Demo status
-The browser prototype uses fictional seed data and localStorage. It includes local automation rules and a human-review queue. The Supabase SaaS foundation exists in code but is not connected to a provisioned live project; migrations, Edge Functions, secrets, email and billing are not deployed/configured. It does not autonomously send supplier emails or dispatch purchase orders. Forecasting is a transparent baseline, not validated AI/ML.
+## Demo and connected infrastructure status — 12 December 2026
+The browser prototype uses fictional seed data and localStorage. It includes local automation rules and a human-review queue. The cloud SaaS foundation is connected to the provisioned Supabase project, with 21 migrations applied as of this status update. This is not a production launch: Edge Functions are not deployed, `APP_BASE_URL`, Resend and Stripe provider secrets are not configured, and no external email or payment flow is active. The standalone browser prototype's operational data remains in localStorage and is not synchronized with the Supabase organization database. It does not autonomously send supplier emails or dispatch purchase orders. Forecasting is a transparent baseline, not validated AI/ML.
 
 ## Primary user
 Purchasing or operations manager at a wholesaler, distributor or multi-SKU product business that relies on spreadsheets or a lightweight system, manages supplier lead times and partial deliveries, and needs to reduce avoidable exceptions and manual follow-up.
