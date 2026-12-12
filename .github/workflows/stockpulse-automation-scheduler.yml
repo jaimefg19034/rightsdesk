@@ -1,0 +1,47 @@
+name: STOCKPULSE scheduled automation engine
+
+on:
+  schedule:
+    # Daily at 06:00 UTC. Scheduled workflows run from the default branch.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stockpulse-automation-scheduler
+  cancel-in-progress: false
+
+jobs:
+  run-cloud-automations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate scheduler secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTOMATION_CRON_SECRET: ${{ secrets.AUTOMATION_CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_URL" || { echo "::error::Missing repository secret SUPABASE_URL"; exit 1; }
+          test -n "$AUTOMATION_CRON_SECRET" || { echo "::error::Missing repository secret AUTOMATION_CRON_SECRET"; exit 1; }
+          case "$SUPABASE_URL" in https://*.supabase.co) ;; *) echo "::error::SUPABASE_URL must be the Supabase project URL"; exit 1;; esac
+      - name: Invoke the authenticated cloud automation runner
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTOMATION_CRON_SECRET: ${{ secrets.AUTOMATION_CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          status="$(curl --silent --show-error --output "$response_file" --write-out "%{http_code}" \
+            --request POST "${SUPABASE_URL%/}/functions/v1/run-automations" \
+            --header "Content-Type: application/json" \
+            --header "x-cron-secret: $AUTOMATION_CRON_SECRET" \
+            --data '{}')"
+          cat "$response_file"
+          rm -f "$response_file"
+          if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+            echo "::error::Cloud automation runner returned HTTP $status"
+            exit 1
+          fi
