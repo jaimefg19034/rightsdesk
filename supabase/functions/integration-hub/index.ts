@@ -324,6 +324,69 @@ async function googleSheetsSync(db: any, orgId: string, userId: string | null, c
   return { created, updated, rows: Math.min(values.length - 1, 2000), snapshot_version: nextVersion, note: "Importación de solo lectura; los cambios en STOCKPULSE no se escriben de vuelta en la hoja." };
 }
 
+
+async function microsoftGraphToken(secret:any,db:any,orgId:string,connectionId:string) {
+  if (Number(secret.expires_at||0) > Date.now()+120000) return String(secret.access_token||"");
+  const clientId=Deno.env.get("MICROSOFT_CLIENT_ID")||"",clientSecret=Deno.env.get("MICROSOFT_CLIENT_SECRET")||"",tenant=Deno.env.get("MICROSOFT_TENANT_ID")||"common";
+  if(!clientId||!clientSecret)throw new Error("Configura MICROSOFT_CLIENT_ID y MICROSOFT_CLIENT_SECRET en Supabase Function Secrets.");
+  const response=await fetch("https://login.microsoftonline.com/"+tenant+"/oauth2/v2.0/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
+    body:new URLSearchParams({client_id:clientId,client_secret:clientSecret,grant_type:"refresh_token",refresh_token:String(secret.refresh_token||""),scope:"offline_access User.Read Files.Read.All"}),redirect:"error",signal:AbortSignal.timeout(20000)});
+  const data=await response.json();
+  if(!response.ok||!data.access_token)throw new Error("Microsoft no pudo renovar el acceso. Desconecta y vuelve a autorizar OneDrive.");
+  secret.access_token=data.access_token;secret.refresh_token=data.refresh_token||secret.refresh_token;secret.expires_at=Date.now()+Number(data.expires_in||3600)*1000;
+  const ciphertext=await encryptSecret(secret);
+  const {error}=await db.from("integration_credentials").update({secret_ciphertext:ciphertext,key_version:1,updated_at:new Date().toISOString()}).eq("organization_id",orgId).eq("connection_id",connectionId);
+  if(error)throw error;
+  return String(secret.access_token);
+}
+async function graphRequest(url:string,token:string) {
+  const response=await fetch(url,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(20000)});
+  const body=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error("Microsoft Graph devolvió HTTP "+response.status+". Comprueba que el libro siga compartido y que Files.Read.All esté autorizado.");
+  return body;
+}
+async function microsoftOneDriveSync(db:any,orgId:string,userId:string|null,connectionId:string) {
+  const {row,secret}=await loadCredential(db,orgId,connectionId);
+  if(row.provider!=="microsoft_onedrive"||row.status!=="connected")throw new Error("La conexión seleccionada no es OneDrive activa.");
+  const token=await microsoftGraphToken(secret,db,orgId,connectionId);
+  const itemBase=secret.drive_id?"https://graph.microsoft.com/v1.0/drives/"+encodeURIComponent(secret.drive_id)+"/items/"+encodeURIComponent(secret.drive_item_id):"https://graph.microsoft.com/v1.0/me/drive/items/"+encodeURIComponent(secret.drive_item_id);
+  const workbook=await graphRequest(itemBase+"/workbook/worksheets?$select=id,name",token),sheets=Array.isArray(workbook.value)?workbook.value:[];
+  if(!sheets.length)throw new Error("No se encontraron hojas en el libro Excel.");
+  const worksheet=sheets.find((s:any)=>String(s.name||"").toLowerCase()===String(secret.worksheet_name||"").toLowerCase())||(!secret.worksheet_name?sheets[0]:null);
+  if(!worksheet)throw new Error("No existe la hoja Excel configurada: "+secret.worksheet_name);
+  const range=String(secret.range||"A1:Z2001");
+  if(!/^[A-Za-z0-9_ !:$.'-]{1,120}$/.test(range))throw new Error("El rango de Excel contiene caracteres no permitidos.");
+  const rangeUrl=itemBase+"/workbook/worksheets/"+encodeURIComponent(worksheet.id)+"/range(address='"+encodeURIComponent(range)+"')";
+  const result=await graphRequest(rangeUrl,token),values=Array.isArray(result.values)?result.values:[];
+  if(values.length<2)throw new Error("La hoja Excel no contiene filas debajo de la cabecera.");
+  if(values.length>2001)throw new Error("El rango supera 2.000 filas de datos. Reduce el rango antes de sincronizar.");
+  const norm=(v:any)=>text(v).normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
+  const headers=(values[0]||[]).map(norm),index=(...keys:string[])=>headers.findIndex((h:string)=>keys.includes(h));
+  const skuCol=index("sku","referencia","codigo","product_sku"),nameCol=index("nombre","name","producto","product"),stockCol=index("stock","existencias","cantidad","quantity"),priceCol=index("precio","price"),categoryCol=index("categoria","category"),dailyCol=index("demanda_diaria","daily_demand","ventas_diarias"),leadCol=index("plazo","lead_time","lead_time_days");
+  if(skuCol<0||nameCol<0||stockCol<0)throw new Error("La hoja Excel debe incluir las columnas SKU, Nombre y Stock.");
+  const {data:snapshot,error}=await db.from("workspace_snapshots").select("payload,version").eq("organization_id",orgId).maybeSingle();
+  if(error)throw error;if(!snapshot?.payload)throw new Error("Sube primero una copia cloud de tu espacio de trabajo.");
+  const payload=snapshot.payload,products=Array.isArray(payload.products)?payload.products:[],bySku=new Map<string,any>(products.map((p:any)=>[text(p.sku).toLowerCase(),p]));
+  const number=(v:any)=>{const n=Number(String(v??"").replace(",","."));return Number.isFinite(n)?n:null;};
+  let created=0,updated=0;
+  for(const valuesRow of values.slice(1,2001)){
+    const sku=text(valuesRow[skuCol]);if(!sku)continue;const key=sku.toLowerCase();let product=bySku.get(key);
+    if(!product){product={id:"onedrive-"+btoa(unescape(encodeURIComponent(sku))).replace(/=+$/g,""),sku,name:text(valuesRow[nameCol])||sku,stock:0,cost:0,price:0,daily:0,lead:0,incoming:0,buffer:0,sold7:[],externalSource:"microsoft_onedrive"};products.push(product);bySku.set(key,product);created++;}else updated++;
+    product.name=text(valuesRow[nameCol])||product.name;const stock=number(valuesRow[stockCol]);if(stock!==null)product.stock=Math.max(0,stock);
+    if(priceCol>=0){const price=number(valuesRow[priceCol]);if(price!==null)product.price=price;}
+    if(categoryCol>=0&&text(valuesRow[categoryCol]))product.category=text(valuesRow[categoryCol]);
+    if(dailyCol>=0){const daily=number(valuesRow[dailyCol]);if(daily!==null)product.daily=Math.max(0,daily);}
+    if(leadCol>=0){const lead=number(valuesRow[leadCol]);if(lead!==null)product.lead=Math.max(0,lead);}
+    product.externalSource="microsoft_onedrive";
+  }
+  payload.products=products;const nextVersion=Number(snapshot.version||0)+1;
+  const {data:saved,error:saveError}=await db.from("workspace_snapshots").update({payload,version:nextVersion,updated_by:userId,updated_at:new Date().toISOString()}).eq("organization_id",orgId).eq("version",snapshot.version).select("version").maybeSingle();
+  if(saveError)throw saveError;if(!saved)throw new Error("La copia cloud cambió durante la sincronización. Vuelve a intentarlo.");
+  const now=new Date().toISOString();await db.from("integration_connections").update({last_synced_at:now,last_error:null,updated_at:now}).eq("organization_id",orgId).eq("id",connectionId);
+  await db.from("activity_events").insert({organization_id:orgId,actor_id:userId,event_type:"integration_sync_completed",entity_type:"integration_connection",entity_id:connectionId,summary:"Excel Online sincronizado: "+(created+updated)+" productos",metadata:{provider:"microsoft_onedrive",created,updated,snapshot_version:nextVersion,worksheet:worksheet.name}});
+  return {created,updated,rows:Math.min(values.length-1,2000),worksheet:worksheet.name,snapshot_version:nextVersion,note:"Importación unidireccional de solo lectura; STOCKPULSE no modifica el libro original."};
+}
+
 function validTeamsWebhook(raw: string): URL {
   const url = new URL(raw);
   if (url.protocol !== "https:" || !(url.hostname === "webhook.office.com" || url.hostname.endsWith(".webhook.office.com") || url.hostname === "logic.azure.com" || url.hostname.endsWith(".logic.azure.com")) || url.username || url.password)
@@ -434,7 +497,7 @@ async function wooSync(db: any, orgId: string, userId: string | null, connection
 async function scheduledIntegrationSync(db: any) {
   const { data: connections, error } = await db.from("integration_connections")
     .select("id,organization_id,provider,display_name").eq("status","connected")
-    .in("provider",["woocommerce","shopify","google_sheets"]).order("created_at",{ascending:true});
+    .in("provider",["woocommerce","shopify","google_sheets","microsoft_onedrive"]).order("created_at",{ascending:true});
   if (error) throw error;
   const results:any[]=[];
   for (const connection of connections || []) {
@@ -442,7 +505,7 @@ async function scheduledIntegrationSync(db: any) {
       let result:any;
       if (connection.provider === "woocommerce") result = await wooSync(db,connection.organization_id,null,connection.id);
       else if (connection.provider === "shopify") result = await shopifySync(db,connection.organization_id,null,connection.id);
-      else if (connection.provider === "google_sheets") result = await googleSheetsSync(db,connection.organization_id,null,connection.id);
+      else if (connection.provider === "google_sheets") result = await googleSheetsSync(db,connection.organization_id,null,connection.id);\n      else if (connection.provider === "microsoft_onedrive") result = await microsoftOneDriveSync(db,connection.organization_id,null,connection.id);
       results.push({connection_id:connection.id,provider:connection.provider,status:"synced",result});
     } catch (error) {
       const message=safeError(error);
@@ -498,7 +561,7 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
       return json({ ok: true, connections: data || [] });
     }
-    if (action === "sync_google_sheets") {
+    if (action === "sync_microsoft_onedrive") {\n      if (!connectionId) throw new Error("Connection is required.");\n      return json({ ok: true, result: await microsoftOneDriveSync(db, orgId, user.id, connectionId) });\n    }\n    if (action === "sync_google_sheets") {
       if (!connectionId) throw new Error("Connection is required.");
       return json({ ok: true, result: await googleSheetsSync(db, orgId, user.id, connectionId) });
     }
