@@ -1,6 +1,6 @@
 # STOCKPULSE integrations — deployment and operating guide
 
-This guide covers four server-side connectors: WooCommerce (read-only catalog, stock and order import), Shopify (read-only product variant and stock import), Slack (operational notifications) and Microsoft Teams (workflow webhook notifications). The UI is not evidence that a connector is live: the database migration, Edge Functions, encryption secret and a real test must all succeed.
+This guide covers five server-side connectors: WooCommerce (read-only catalog, stock and order import), Shopify (read-only product variant and stock import), Google Sheets (service-account read-only product import), Slack (operational notifications) and Microsoft Teams (workflow webhook notifications). The UI is not evidence that a connector is live: the database migration, Edge Functions, encryption secret and a real test must all succeed.
 
 ## Security model
 
@@ -8,7 +8,7 @@ This guide covers four server-side connectors: WooCommerce (read-only catalog, s
 - The browser never receives stored credentials. `integration_credentials` has RLS enabled, no grants to `anon` or `authenticated`, and is accessed by trusted Edge Functions using the server key.
 - Each credential document is encrypted with AES-256-GCM using `INTEGRATION_ENCRYPTION_KEY`. The key is never stored in Git or in a browser.
 - WooCommerce keys must be created with **Read** permission. STOCKPULSE calls only GET endpoints; it does not create, edit or cancel store orders.
-- Slack and Microsoft Teams send a test message only after the user presses **Enviar prueba**. The automation engine currently sends automated exception notifications to Slack; Teams is available for explicit test notifications, not yet wired to the cloud automation engine.
+- Slack and Microsoft Teams send a test message only after the user presses **Enviar prueba**. The automation engine sends automated exception notifications to both connected Slack and Teams channels when it creates new tasks.
 - Store sync updates the versioned STOCKPULSE cloud snapshot. It does not silently overwrite the current browser workspace; users must explicitly download the new snapshot.
 - Snapshot writes use optimistic version checking. A concurrent edit aborts the sync rather than overwriting newer data.
 - WooCommerce imports up to 500 products and 500 orders per sync. Shopify currently imports the first page (up to 250 products / variants) and does not import historical orders or sales. Larger Shopify catalog pagination is still pending.
@@ -57,7 +57,7 @@ If a SKU is absent, STOCKPULSE assigns a stable `WC-<product id>` fallback. New 
 
 ## Current limitations and next connectors
 
-- Shopify, Microsoft Teams, Google Sheets, Microsoft 365 / OneDrive, Xero and QuickBooks are planned, not live. The current Excel / CSV workflow is local file import/export, not OneDrive OAuth sync.
+- Microsoft 365 / OneDrive, Xero and QuickBooks still require OAuth implementations and provider app registration. The current Excel / CSV workflow is local file import/export, not OneDrive OAuth sync.
 - WooCommerce is currently read-only. Purchase-order creation, stock adjustments and fulfilment actions are not sent back to WooCommerce.
 - Sync is manual on demand at present; scheduled sync, webhook-triggered sync, incremental cursors and conflict resolution are future work.
 - No OAuth app registration or public marketplace listing has been completed.
@@ -92,3 +92,15 @@ If a SKU is absent, STOCKPULSE assigns a stable `WC-<product id>` fallback. New 
 
 ### Still not implemented
 Google Sheets and Excel/OneDrive require a complete Google/Microsoft OAuth consent flow, token refresh, tenant/user consent and provider app registration. Xero and QuickBooks require OAuth, tenant/company selection and explicit accounting scopes. Do not paste access tokens or client secrets into support chat. These connectors must not be described as available until the full OAuth lifecycle and sync paths are implemented and tested.
+
+
+## Google Sheets (service account, read-only)
+
+1. In Google Cloud Console, create a service account and generate a JSON key. Enable the Google Sheets API for the project.
+2. Share the target spreadsheet with the service account's `client_email` as a Viewer.
+3. In STOCKPULSE → Integraciones, paste the spreadsheet ID, range (for example `Inventory!A:Z`) and the service account JSON.
+4. STOCKPULSE validates access by requesting spreadsheet metadata. The JSON key is encrypted server-side and never returned to the browser.
+5. The first row in the selected range must contain headers. Required columns: `SKU`, `Nombre`, `Stock`. Optional: `Precio`, `Categoría`, `Demanda diaria`, `Plazo`.
+6. Use **Sincronizar** to import up to 2,000 rows into the cloud snapshot. This is a one-way, read-only import. STOCKPULSE does not modify the source spreadsheet.
+
+Security note: service-account JSON includes a private key. It is sent only to the authenticated Edge Function, encrypted at rest using `INTEGRATION_ENCRYPTION_KEY`, and cleared from the form after a successful connection. Never place it in a public sheet or chat.
