@@ -65,6 +65,8 @@ Deno.serve(async req=>{
    if(!snapshot?.payload){await db.from("automation_runs").update({status:"failed",finished_at:new Date().toISOString(),error_summary:"No cloud workspace snapshot"}).eq("organization_id",orgId).eq("id",activeRun.id);currentRun=null;summary.push({organization_id:orgId,skipped:"no cloud workspace snapshot"});continue}
    const payload=snapshot.payload,products=Array.isArray(payload.products)?payload.products:[],suppliers=Array.isArray(payload.suppliers)?payload.suppliers:[],orders=Array.isArray(payload.purchaseOrders)?payload.purchaseOrders:[],settings=payload.automationSettings||{};
    const enabled={replenishment:settings.replenishment!==false,lateOrders:settings.lateOrders!==false,supplierRisk:settings.supplierRisk!==false,excessStock:settings.excessStock!==false,dataQuality:settings.dataQuality!==false};
+   const setting=(key:string,fallback:number,min:number,max:number)=>Math.min(max,Math.max(min,Number.isFinite(Number(settings[key]))?Number(settings[key]):fallback));
+   const replenishmentReviewDays=setting("replenishmentReviewDays",7,0,30),excessCoverageDays=setting("excessCoverageDays",90,30,365),supplierReliabilityThreshold=setting("supplierReliabilityThreshold",80,50,99.9),supplierMinOrders=setting("supplierMinOrders",3,1,1000),supplierLateRatioThreshold=setting("supplierLateRatioThreshold",0.2,0,1),lateGraceDays=setting("lateGraceDays",0,0,30),lateCutoff=new Date(Date.now()-lateGraceDays*86400000).toISOString().slice(0,10);
    const supplierByName=new Map<string,any>(suppliers.map((s:any):[string,any]=>[String(s.name||"").trim().toLowerCase(),s]));
    const dedupeSince=new Date(Date.now()-7*86400000).toISOString();
    const openTasks:any[]=[],recentlyResolvedTasks:any[]=[];
@@ -81,24 +83,24 @@ Deno.serve(async req=>{
    for(const p of products){
     scanned++;const sku=String(p.sku||"").trim(),localKey=String(p.id??sku);if(!sku)continue;
     const supplier=supplierByName.get(String(p.supplier||"").trim().toLowerCase());
-    const stock=n(p.stock),incoming=n(p.incoming),daily=Math.max(0,n(p.daily)),lead=Math.max(0,n(p.lead)>0?n(p.lead):n(supplier?.lead)),buffer=Math.max(0,n(p.buffer)),cover=daily>0?stock/daily:Infinity,point=daily*(lead+buffer),qty=Math.max(0,Math.ceil(daily*(lead+buffer+7)-stock-incoming));
+    const stock=n(p.stock),incoming=n(p.incoming),daily=Math.max(0,n(p.daily)),lead=Math.max(0,n(p.lead)>0?n(p.lead):n(supplier?.lead)),buffer=Math.max(0,n(p.buffer)),cover=daily>0?stock/daily:Infinity,point=daily*(lead+buffer),qty=Math.max(0,Math.ceil(daily*(lead+buffer+replenishmentReviewDays)-stock-incoming));
     if(enabled.replenishment&&daily>0&&(cover<=lead||stock+incoming<=point)&&qty>0&&!exists("replenishment",localKey)){
      tasks.push({organization_id:orgId,run_id:activeRun.id,task_type:"replenishment",entity_type:"product",entity_id:null,title:"Revisar reposición · "+sku,evidence:{local_key:localKey,sku,product_name:p.name||sku,stock,incoming,daily_demand:daily,lead_time_days:lead,safety_buffer_days:buffer,coverage_days:Number.isFinite(cover)?cover:null,source:"workspace_snapshot"},proposed_action:{action:"prepare_purchase_order",quantity:qty,approval_required:true},priority:cover<=lead?"critical":"high",status:"pending",idempotency_key:day+":replenishment:"+localKey});
     }
-    if(enabled.excessStock&&daily>0&&cover>90&&!exists("excess_stock",localKey)){
+    if(enabled.excessStock&&daily>0&&cover>excessCoverageDays&&!exists("excess_stock",localKey)){
      tasks.push({organization_id:orgId,run_id:activeRun.id,task_type:"excess_stock",entity_type:"product",entity_id:null,title:"Revisar exceso de inventario · "+sku,evidence:{local_key:localKey,sku,product_name:p.name||sku,stock,daily_demand:daily,coverage_days:cover,inventory_value:stock*n(p.cost)},proposed_action:{action:"review_replenishment_parameters",approval_required:true},priority:"normal",status:"pending",idempotency_key:day+":excess:"+localKey});
     }
     if(enabled.dataQuality){const missing:string[]=[];if(!supplier)missing.push("valid_supplier");if(!(n(p.lead)>0||n(supplier?.lead)>0))missing.push("lead_time");if(missing.length&&!exists("data_quality",localKey)){tasks.push({organization_id:orgId,run_id:activeRun.id,task_type:"data_quality",entity_type:"product",entity_id:null,title:"Completar ficha operativa · "+sku,evidence:{local_key:localKey,sku,product_name:p.name||sku,missing_fields:missing,source:"workspace_snapshot"},proposed_action:{action:"complete_product_data",fields:missing,approval_required:true},priority:"normal",status:"pending",idempotency_key:day+":data-quality:"+localKey});}}
    }
    if(enabled.supplierRisk)for(const supplier of suppliers){
     const reliability=n(supplier.reliability),ordersCount=n(supplier.orders),late=n(supplier.late),localKey=String(supplier.id??supplier.name);
-    if(ordersCount>=3&&reliability>0&&reliability<80&&!exists("supplier_declared_risk",localKey)){
+    if(ordersCount>=supplierMinOrders&&reliability>0&&(reliability<supplierReliabilityThreshold||(ordersCount>0&&late/ordersCount>=supplierLateRatioThreshold))&&!exists("supplier_declared_risk",localKey)){
      tasks.push({organization_id:orgId,run_id:activeRun.id,task_type:"supplier_declared_risk",entity_type:"supplier",entity_id:null,title:"Revisar fiabilidad de proveedor · "+String(supplier.name||"Proveedor"),evidence:{local_key:localKey,supplier_name:supplier.name,declared_reliability:reliability,orders:ordersCount,late_orders:late,metric_note:"Datos registrados en el espacio de trabajo; comprobar que son métricas observadas."},proposed_action:{action:"review_supplier_record",approval_required:true},priority:reliability<65?"high":"normal",status:"pending",idempotency_key:day+":supplier:"+localKey});
     }
    }
    if(enabled.lateOrders)for(const order of orders){
     scanned++;const remaining=Math.max(0,n(order.quantity)-n(order.acceptedQty??order.receivedQty));const expectedDate=String(order.expectedDate||"").slice(0,10);const localKey=String(order.id??order.orderRef);
-    if(remaining>0&&expectedDate&&expectedDate<day&&!exists("late_order_followup",localKey)){
+    if(remaining>0&&expectedDate&&expectedDate<lateCutoff&&!exists("late_order_followup",localKey)){
      const supplier=supplierByName.get(String(order.supplier||"").trim().toLowerCase());const email=String(supplier?.contact||"").includes("@")?String(supplier.contact).trim():"";
      tasks.push({organization_id:orgId,run_id:activeRun.id,task_type:"late_order_followup",entity_type:"purchase_order",entity_id:null,title:"Seguimiento de entrega · "+String(order.orderRef||"Pedido"),evidence:{local_key:localKey,order_reference:order.orderRef,sku:order.sku,product_name:order.productName,supplier_name:order.supplier,supplier_email:email,expected_date:expectedDate,units_outstanding:remaining},proposed_action:{action:"draft_supplier_followup",approval_required:true,subject:"Seguimiento de entrega · "+String(order.orderRef||"Pedido"),body:"Hola,\n\nEstamos revisando el estado del pedido "+String(order.orderRef||"")+" previsto para el "+expectedDate+". ¿Podéis confirmarnos la nueva fecha estimada de entrega y si existe alguna incidencia?\n\nGracias."},priority:"high",status:"pending",idempotency_key:day+":late:"+localKey});
     }
@@ -106,7 +108,7 @@ Deno.serve(async req=>{
    let created=0;if(tasks.length){const {data:inserted,error:ie}=await db.from("automation_tasks").upsert(tasks,{onConflict:"organization_id,idempotency_key",ignoreDuplicates:true}).select("id");if(ie)throw ie;created=inserted?.length||0}
    const notification=await notifySlackForNewTasks(db,orgId,activeRun.id,tasks,created);
    const {error:ue}=await db.from("automation_runs").update({status:"succeeded",finished_at:new Date().toISOString(),scanned_count:scanned,created_task_count:created}).eq("organization_id",orgId).eq("id",activeRun.id);if(ue)throw ue;currentRun=null;
-   summary.push({organization_id:orgId,scanned,created,enabled,notification});
+   summary.push({organization_id:orgId,scanned,created,enabled,thresholds:{replenishmentReviewDays,excessCoverageDays,supplierReliabilityThreshold,supplierMinOrders,supplierLateRatioThreshold,lateGraceDays},notification});
   }
   return json({ok:true,organizations:summary.length,summary});
  }catch(e){if(currentOrg&&currentRun)await db.from("automation_runs").update({status:"failed",finished_at:new Date().toISOString(),error_summary:String(e instanceof Error?e.message:e).slice(0,500)}).eq("organization_id",currentOrg).eq("id",currentRun);console.error("STOCKPULSE automation scheduler:",e);return json({error:e instanceof Error?e.message:"Unexpected error"},500)}
