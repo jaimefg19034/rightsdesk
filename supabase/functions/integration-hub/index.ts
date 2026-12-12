@@ -157,8 +157,8 @@ async function slackConnect(input: any, db: any, orgId: string) {
 }
 
 function validShopifyDomain(raw: string): string {
-  const domain = text(raw).toLowerCase().replace(/^https?:\\/\\//, "").replace(/\\/$/, "");
-  if (!/^[a-z0-9][a-z0-9-]*\\.myshopify\\.com$/.test(domain)) throw new Error("Introduce el dominio tienda.myshopify.com de Shopify.");
+  const domain = text(raw).toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) throw new Error("Introduce el dominio tienda.myshopify.com de Shopify.");
   return domain;
 }
 async function shopifyConnect(input: any, db: any, orgId: string) {
