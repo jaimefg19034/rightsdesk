@@ -32,8 +32,8 @@ function config() {
   return {clientId,clientSecret,tenant,redirectUri,authorize:"https://login.microsoftonline.com/"+tenant+"/oauth2/v2.0/authorize",token:"https://login.microsoftonline.com/"+tenant+"/oauth2/v2.0/token"};
 }
 function validDrivePath(raw:string) {
-  const path=txt(raw).replace(/^\\/+|\\/+$/g,"");
-  if(!path||path.split("/").some(part=>!part||part==="."||part===".."||/[?#%\\\\]/.test(part))||! /\\.(xlsx|xlsm)$/i.test(path))
+  const path=txt(raw).replace(/^\/+|\/+$/g,"");
+  if(!path||path.split("/").some(part=>!part||part==="."||part===".."||/[?#%\\]/.test(part))||! /\.(xlsx|xlsm)$/i.test(path))
     throw new Error("Introduce la ruta de un libro .xlsx o .xlsm dentro del OneDrive del usuario conectado, por ejemplo STOCKPULSE/Inventario.xlsx.");
   return path;
 }
