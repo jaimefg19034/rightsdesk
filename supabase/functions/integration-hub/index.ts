@@ -505,7 +505,8 @@ async function scheduledIntegrationSync(db: any) {
       let result:any;
       if (connection.provider === "woocommerce") result = await wooSync(db,connection.organization_id,null,connection.id);
       else if (connection.provider === "shopify") result = await shopifySync(db,connection.organization_id,null,connection.id);
-      else if (connection.provider === "google_sheets") result = await googleSheetsSync(db,connection.organization_id,null,connection.id);\n      else if (connection.provider === "microsoft_onedrive") result = await microsoftOneDriveSync(db,connection.organization_id,null,connection.id);
+      else if (connection.provider === "google_sheets") result = await googleSheetsSync(db,connection.organization_id,null,connection.id);
+      else if (connection.provider === "microsoft_onedrive") result = await microsoftOneDriveSync(db,connection.organization_id,null,connection.id);
       results.push({connection_id:connection.id,provider:connection.provider,status:"synced",result});
     } catch (error) {
       const message=safeError(error);
