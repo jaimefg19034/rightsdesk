@@ -92,6 +92,7 @@ async function fetchWooPages(url: URL, key: string, secret: string, resource: st
     const rows = await fetchWoo(url, key, secret, resource, page);
     all.push(...rows);
     if (rows.length < 100) break;
+    if (page === 5 && rows.length === 100) throw new Error("La tienda supera el límite seguro de 500 registros por recurso. Reduce el catálogo o amplía la paginación antes de sincronizar.");
   }
   return all;
 }
@@ -174,7 +175,7 @@ async function wooSync(db: any, orgId: string, userId: string, connectionId: str
         stock: remote.manage_stock && remote.stock_quantity !== null ? Math.max(0, Number(remote.stock_quantity) || 0) : 0,
         cost: 0, price: Number(remote.price) || 0, daily: 0, lead: 0, supplier: "",
         incoming: 0, buffer: 0, sold7: [], externalSource: "woocommerce", externalId: String(remote.id) };
-      products.push(local); bySku.set(key, local);
+      products.push(local); bySku.set(key, local); if (remote.manage_stock && remote.stock_quantity !== null) stockCount++;
     } else {
       local.name = text(remote.name) || local.name;
       if (remote.manage_stock && remote.stock_quantity !== null) {
@@ -292,7 +293,7 @@ Deno.serve(async (req: Request) => {
   } catch (error) {
     const message = safeError(error);
     if (db && orgId && connectionId) {
-      await db.from("integration_connections").update({ status: "error", last_error: message, updated_at: new Date().toISOString() })
+      await db.from("integration_connections").update({ last_error: message, updated_at: new Date().toISOString() })
         .eq("organization_id", orgId).eq("id", connectionId);
     }
     console.error("STOCKPULSE integration-hub:", message);
