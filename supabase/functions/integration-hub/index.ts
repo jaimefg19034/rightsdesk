@@ -155,6 +155,96 @@ async function slackConnect(input: any, db: any, orgId: string) {
   const row = await saveConnection(db, orgId, "slack", displayName, { webhook_url: webhook.toString() }, ["incoming-webhook"]);
   return { connection: row };
 }
+
+function validShopifyDomain(raw: string): string {
+  const domain = text(raw).toLowerCase().replace(/^https?:\\/\\//, "").replace(/\\/$/, "");
+  if (!/^[a-z0-9][a-z0-9-]*\\.myshopify\\.com$/.test(domain)) throw new Error("Introduce el dominio tienda.myshopify.com de Shopify.");
+  return domain;
+}
+async function shopifyConnect(input: any, db: any, orgId: string) {
+  const domain = validShopifyDomain(text(input.shop_domain));
+  const token = text(input.access_token);
+  if (!/^shpat_[A-Za-z0-9_-]{20,}$/.test(token)) throw new Error("El token Admin API de Shopify no tiene un formato válido.");
+  const response = await fetch("https://" + domain + "/admin/api/2025-10/shop.json", {
+    headers: { "X-Shopify-Access-Token": token, Accept: "application/json" },
+    redirect: "error", signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error("Shopify rechazó la conexión (HTTP " + response.status + "). Comprueba el token y los permisos read_products.");
+  const body = await response.json();
+  const name = text(body?.shop?.name) || domain;
+  const connection = await saveConnection(db, orgId, "shopify", text(input.display_name) || name,
+    { shop_domain: domain, access_token: token }, ["read_products", "read_inventory"]);
+  return { connection, shop: name };
+}
+async function shopifySync(db: any, orgId: string, userId: string, connectionId: string) {
+  const { row, secret } = await loadCredential(db, orgId, connectionId);
+  if (row.provider !== "shopify" || row.status !== "connected") throw new Error("La conexión seleccionada no es Shopify activa.");
+  const domain = validShopifyDomain(secret.shop_domain);
+  const response = await fetch("https://" + domain + "/admin/api/2025-10/products.json?limit=250", {
+    headers: { "X-Shopify-Access-Token": secret.access_token, Accept: "application/json" },
+    redirect: "error", signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error("Shopify products API devolvió HTTP " + response.status);
+  const body = await response.json(), remote = Array.isArray(body.products) ? body.products : [];
+  const { data: snapshot, error } = await db.from("workspace_snapshots").select("payload,version").eq("organization_id", orgId).maybeSingle();
+  if (error) throw error;
+  if (!snapshot?.payload) throw new Error("Sube primero una copia cloud de tu espacio de trabajo.");
+  const payload = snapshot.payload, products = Array.isArray(payload.products) ? payload.products : [];
+  const bySku = new Map<string, any>(products.map((p: any) => [text(p.sku).toLowerCase(), p]));
+  let imported = 0, stockUpdated = 0;
+  for (const product of remote) for (const variant of (product.variants || [])) {
+    const sku = text(variant.sku) || "SHOPIFY-" + variant.id, key = sku.toLowerCase();
+    let local = bySku.get(key);
+    const tracked = variant.inventory_management !== null && variant.inventory_quantity !== null;
+    if (!local) {
+      local = { id: "shopify-" + variant.id, sku, name: text(product.title) + ((product.variants || []).length > 1 ? " · " + text(variant.title) : ""),
+        category: text(product.product_type), stock: tracked ? Math.max(0, Number(variant.inventory_quantity) || 0) : 0,
+        cost: 0, price: Number(variant.price) || 0, daily: 0, lead: 0, supplier: "", incoming: 0, buffer: 0, sold7: [],
+        externalSource: "shopify", externalId: String(variant.id) };
+      products.push(local); bySku.set(key, local);
+    } else {
+      local.name = text(product.title) || local.name;
+      if (tracked) { local.stock = Math.max(0, Number(variant.inventory_quantity) || 0); stockUpdated++; }
+      local.price = Number(variant.price) || local.price;
+      local.externalSource = "shopify"; local.externalId = String(variant.id);
+    }
+    imported++;
+  }
+  payload.products = products;
+  const nextVersion = Number(snapshot.version || 0) + 1;
+  const { data: saved, error: saveError } = await db.from("workspace_snapshots").update({ payload, version: nextVersion, updated_by: userId, updated_at: new Date().toISOString() })
+    .eq("organization_id", orgId).eq("version", snapshot.version).select("version").maybeSingle();
+  if (saveError) throw saveError;
+  if (!saved) throw new Error("La copia cloud cambió durante la sincronización. Vuelve a intentarlo.");
+  const now = new Date().toISOString();
+  await db.from("integration_connections").update({ last_synced_at: now, last_error: null, updated_at: now }).eq("organization_id", orgId).eq("id", connectionId);
+  await db.from("activity_events").insert({ organization_id: orgId, actor_id: userId, event_type: "integration_sync_completed", entity_type: "integration_connection", entity_id: connectionId,
+    summary: "Shopify sincronizado: " + imported + " variantes", metadata: { provider: "shopify", variants: imported, stock_values_updated: stockUpdated, snapshot_version: nextVersion } });
+  return { variants: imported, stock_values_updated: stockUpdated, snapshot_version: nextVersion, note: "Importación de la primera página (máximo 250 productos). Las ventas históricas no se importan en esta versión." };
+}
+function validTeamsWebhook(raw: string): URL {
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || !(url.hostname === "webhook.office.com" || url.hostname.endsWith(".webhook.office.com") || url.hostname === "logic.azure.com" || url.hostname.endsWith(".logic.azure.com")) || url.username || url.password)
+    throw new Error("Introduce una URL HTTPS válida de webhook de Microsoft Teams/Workflows.");
+  return url;
+}
+async function teamsConnect(input: any, db: any, orgId: string) {
+  const webhook = validTeamsWebhook(text(input.webhook_url));
+  const row = await saveConnection(db, orgId, "microsoft_teams", text(input.display_name) || "Microsoft Teams", { webhook_url: webhook.toString() }, ["incoming-webhook"]);
+  return { connection: row };
+}
+async function teamsTest(db: any, orgId: string, connectionId: string) {
+  const { row, secret } = await loadCredential(db, orgId, connectionId);
+  if (row.provider !== "microsoft_teams") throw new Error("Esta conexión no es Microsoft Teams.");
+  const webhook = validTeamsWebhook(secret.webhook_url);
+  const response = await fetch(webhook, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "STOCKPULSE: conexión verificada. Las alertas operativas están listas." }),
+    redirect: "error", signal: AbortSignal.timeout(12000) });
+  const result = await response.text();
+  if (!response.ok) throw new Error("Teams no aceptó el mensaje de prueba (HTTP " + response.status + "): " + result.slice(0, 120));
+  return { message: "Mensaje de prueba enviado a Microsoft Teams." };
+}
+
 async function wooSync(db: any, orgId: string, userId: string, connectionId: string) {
   const { row, secret } = await loadCredential(db, orgId, connectionId);
   if (row.provider !== "woocommerce" || row.status !== "connected") throw new Error("La conexión seleccionada no es una tienda WooCommerce activa.");
@@ -260,13 +350,15 @@ Deno.serve(async (req: Request) => {
       .select("role").eq("organization_id", orgId).eq("user_id", user.id).maybeSingle();
     if (memberError) throw memberError;
     if (!member) throw new Error("You are not a member of this organization.");
-    const adminOnly = ["connect_woocommerce", "connect_slack", "disconnect", "test_slack"];
+    const adminOnly = ["connect_woocommerce", "connect_slack", "connect_shopify", "connect_teams", "disconnect", "test_slack", "test_teams"];
     if (adminOnly.includes(action) && !["owner", "admin"].includes(member.role))
       throw new Error("Only an owner or admin can configure integrations.");
     if (!["owner", "admin", "manager", "operator"].includes(member.role))
       throw new Error("Insufficient organization permissions.");
     if (action === "connect_woocommerce") return json({ ok: true, ...(await wooConnect(input, db, orgId)) });
     if (action === "connect_slack") return json({ ok: true, ...(await slackConnect(input, db, orgId)) });
+    if (action === "connect_shopify") return json({ ok: true, ...(await shopifyConnect(input, db, orgId)) });
+    if (action === "connect_teams") return json({ ok: true, ...(await teamsConnect(input, db, orgId)) });
     if (action === "list") {
       const { data, error } = await db.from("integration_connections")
         .select("id,provider,display_name,status,granted_scopes,last_synced_at,last_error,updated_at")
@@ -274,9 +366,17 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
       return json({ ok: true, connections: data || [] });
     }
+    if (action === "sync_shopify") {
+      if (!connectionId) throw new Error("Connection is required.");
+      return json({ ok: true, result: await shopifySync(db, orgId, user.id, connectionId) });
+    }
     if (action === "sync_woocommerce") {
       if (!connectionId) throw new Error("Connection is required.");
       return json({ ok: true, result: await wooSync(db, orgId, user.id, connectionId) });
+    }
+    if (action === "test_teams") {
+      if (!connectionId) throw new Error("Connection is required.");
+      return json({ ok: true, ...(await teamsTest(db, orgId, connectionId)) });
     }
     if (action === "test_slack") {
       if (!connectionId) throw new Error("Connection is required.");
