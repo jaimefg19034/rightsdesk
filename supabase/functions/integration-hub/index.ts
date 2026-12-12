@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import * as XLSX from "npm:xlsx@0.18.5";
 
 const allowedOrigin = Deno.env.get("APP_BASE_URL") || "*";
 const cors = {
@@ -330,7 +331,7 @@ async function microsoftGraphToken(secret:any,db:any,orgId:string,connectionId:s
   const clientId=Deno.env.get("MICROSOFT_CLIENT_ID")||"",clientSecret=Deno.env.get("MICROSOFT_CLIENT_SECRET")||"",tenant=Deno.env.get("MICROSOFT_TENANT_ID")||"common";
   if(!clientId||!clientSecret)throw new Error("Configura MICROSOFT_CLIENT_ID y MICROSOFT_CLIENT_SECRET en Supabase Function Secrets.");
   const response=await fetch("https://login.microsoftonline.com/"+tenant+"/oauth2/v2.0/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
-    body:new URLSearchParams({client_id:clientId,client_secret:clientSecret,grant_type:"refresh_token",refresh_token:String(secret.refresh_token||""),scope:"offline_access User.Read Files.Read.All"}),redirect:"error",signal:AbortSignal.timeout(20000)});
+    body:new URLSearchParams({client_id:clientId,client_secret:clientSecret,grant_type:"refresh_token",refresh_token:String(secret.refresh_token||""),scope:"offline_access User.Read Files.Read"}),redirect:"error",signal:AbortSignal.timeout(20000)});
   const data=await response.json();
   if(!response.ok||!data.access_token)throw new Error("Microsoft no pudo renovar el acceso. Desconecta y vuelve a autorizar OneDrive.");
   secret.access_token=data.access_token;secret.refresh_token=data.refresh_token||secret.refresh_token;secret.expires_at=Date.now()+Number(data.expires_in||3600)*1000;
@@ -350,14 +351,22 @@ async function microsoftOneDriveSync(db:any,orgId:string,userId:string|null,conn
   if(row.provider!=="microsoft_onedrive"||row.status!=="connected")throw new Error("La conexión seleccionada no es OneDrive activa.");
   const token=await microsoftGraphToken(secret,db,orgId,connectionId);
   const itemBase=secret.drive_id?"https://graph.microsoft.com/v1.0/drives/"+encodeURIComponent(secret.drive_id)+"/items/"+encodeURIComponent(secret.drive_item_id):"https://graph.microsoft.com/v1.0/me/drive/items/"+encodeURIComponent(secret.drive_item_id);
-  const workbook=await graphRequest(itemBase+"/workbook/worksheets?$select=id,name",token),sheets=Array.isArray(workbook.value)?workbook.value:[];
-  if(!sheets.length)throw new Error("No se encontraron hojas en el libro Excel.");
-  const worksheet=sheets.find((s:any)=>String(s.name||"").toLowerCase()===String(secret.worksheet_name||"").toLowerCase())||(!secret.worksheet_name?sheets[0]:null);
-  if(!worksheet)throw new Error("No existe la hoja Excel configurada: "+secret.worksheet_name);
+  const fileResponse=await fetch(itemBase+"/content",{headers:{Authorization:"Bearer "+token},redirect:"follow",signal:AbortSignal.timeout(30000)});
+  if(!fileResponse.ok)throw new Error("Microsoft Graph no pudo descargar el libro Excel (HTTP "+fileResponse.status+"). Comprueba que sigue disponible.");
+  const contentLength=Number(fileResponse.headers.get("content-length")||0);
+  if(contentLength>15*1024*1024)throw new Error("El libro supera el límite seguro de 15 MB.");
+  const fileBytes=new Uint8Array(await fileResponse.arrayBuffer());
+  if(fileBytes.length>15*1024*1024)throw new Error("El libro supera el límite seguro de 15 MB.");
+  let workbook:any;
+  try { workbook=XLSX.read(fileBytes,{type:"array",cellDates:false}); } catch { throw new Error("No se pudo interpretar el archivo Excel. Comprueba que no esté protegido por contraseña y que sea .xlsx o .xlsm."); }
+  const sheetName=String(secret.worksheet_name||workbook.SheetNames[0]||"");
+  const worksheet=workbook.Sheets[sheetName];
+  if(!worksheet)throw new Error("No existe la hoja Excel configurada: "+sheetName);
   const range=String(secret.range||"A1:Z2001");
   if(!/^[A-Za-z0-9_ !:$.'-]{1,120}$/.test(range))throw new Error("El rango de Excel contiene caracteres no permitidos.");
-  const rangeUrl=itemBase+"/workbook/worksheets/"+encodeURIComponent(worksheet.id)+"/range(address='"+encodeURIComponent(range)+"')";
-  const result=await graphRequest(rangeUrl,token),values=Array.isArray(result.values)?result.values:[];
+  let values:any[];
+  try { values=XLSX.utils.sheet_to_json(worksheet,{header:1,raw:true,defval:"",blankrows:false,range:XLSX.utils.decode_range(range)}) as any[]; }
+  catch { throw new Error("El rango de Excel no es válido."); }
   if(values.length<2)throw new Error("La hoja Excel no contiene filas debajo de la cabecera.");
   if(values.length>2001)throw new Error("El rango supera 2.000 filas de datos. Reduce el rango antes de sincronizar.");
   const norm=(v:any)=>text(v).normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
@@ -383,7 +392,7 @@ async function microsoftOneDriveSync(db:any,orgId:string,userId:string|null,conn
   const {data:saved,error:saveError}=await db.from("workspace_snapshots").update({payload,version:nextVersion,updated_by:userId,updated_at:new Date().toISOString()}).eq("organization_id",orgId).eq("version",snapshot.version).select("version").maybeSingle();
   if(saveError)throw saveError;if(!saved)throw new Error("La copia cloud cambió durante la sincronización. Vuelve a intentarlo.");
   const now=new Date().toISOString();await db.from("integration_connections").update({last_synced_at:now,last_error:null,updated_at:now}).eq("organization_id",orgId).eq("id",connectionId);
-  await db.from("activity_events").insert({organization_id:orgId,actor_id:userId,event_type:"integration_sync_completed",entity_type:"integration_connection",entity_id:connectionId,summary:"Excel Online sincronizado: "+(created+updated)+" productos",metadata:{provider:"microsoft_onedrive",created,updated,snapshot_version:nextVersion,worksheet:worksheet.name}});
+  await db.from("activity_events").insert({organization_id:orgId,actor_id:userId,event_type:"integration_sync_completed",entity_type:"integration_connection",entity_id:connectionId,summary:"Excel Online sincronizado: "+(created+updated)+" productos",metadata:{provider:"microsoft_onedrive",created,updated,snapshot_version:nextVersion,worksheet:sheetName}});
   return {created,updated,rows:Math.min(values.length-1,2000),worksheet:worksheet.name,snapshot_version:nextVersion,note:"Importación unidireccional de solo lectura; STOCKPULSE no modifica el libro original."};
 }
 
