@@ -31,8 +31,16 @@ Deno.serve(async req=>{
    const enabled={replenishment:settings.replenishment!==false,lateOrders:settings.lateOrders!==false,supplierRisk:settings.supplierRisk!==false,excessStock:settings.excessStock!==false,dataQuality:settings.dataQuality!==false};
    const supplierByName=new Map<string,any>(suppliers.map((s:any):[string,any]=>[String(s.name||"").trim().toLowerCase(),s]));
    const dedupeSince=new Date(Date.now()-7*86400000).toISOString();
-   const {data:openTasks,error:taskErr}=await db.from("automation_tasks").select("task_type,evidence,status,created_at").eq("organization_id",orgId).gte("created_at",dedupeSince).limit(500);if(taskErr)throw taskErr;
-   const exists=(type:string,key:string)=>!!(openTasks||[]).find((t:any)=>t.task_type===type&&String(t.evidence?.local_key||"")===key);
+   const openTasks:any[]=[],recentlyResolvedTasks:any[]=[];
+   for(let offset=0;offset<100000;offset+=1000){
+    const {data:page,error:pageError}=await db.from("automation_tasks").select("task_type,evidence,status,created_at").eq("organization_id",orgId).in("status",["pending","approved","in_progress"]).order("created_at",{ascending:false}).range(offset,offset+999);
+    if(pageError)throw pageError;openTasks.push(...(page||[]));if(!page||page.length<1000)break;
+   }
+   for(let offset=0;offset<100000;offset+=1000){
+    const {data:page,error:pageError}=await db.from("automation_tasks").select("task_type,evidence,status,created_at").eq("organization_id",orgId).in("status",["completed","dismissed"]).gte("created_at",dedupeSince).order("created_at",{ascending:false}).range(offset,offset+999);
+    if(pageError)throw pageError;recentlyResolvedTasks.push(...(page||[]));if(!page||page.length<1000)break;
+   }
+   const exists=(type:string,key:string)=>[...openTasks,...recentlyResolvedTasks].some((t:any)=>t.task_type===type&&String(t.evidence?.local_key||"")===key);
    const tasks:any[]=[];let scanned=0;
    for(const p of products){
     scanned++;const sku=String(p.sku||"").trim(),localKey=String(p.id??sku);if(!sku)continue;
