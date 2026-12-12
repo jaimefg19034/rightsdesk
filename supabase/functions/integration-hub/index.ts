@@ -101,20 +101,29 @@ function asDate(value: unknown) {
   return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
 }
 async function saveConnection(db: any, orgId: string, provider: string, displayName: string, secret: unknown, scopes: string[]) {
+  // Encrypt before creating/updating a visible connection record. A missing key
+  // must never leave a connection marked as connected without stored credentials.
+  const ciphertext = await encryptSecret(secret);
   const { data: row, error } = await db.from("integration_connections")
     .upsert({
       organization_id: orgId, provider, display_name: displayName,
-      status: "connected", granted_scopes: scopes, last_error: null, updated_at: new Date().toISOString(),
+      status: "pending", granted_scopes: scopes, last_error: null, updated_at: new Date().toISOString(),
     }, { onConflict: "organization_id,provider,display_name" })
     .select("id,provider,display_name,status,last_synced_at,updated_at").single();
   if (error) throw error;
-  const ciphertext = await encryptSecret(secret);
   const { error: secretError } = await db.from("integration_credentials").upsert({
     organization_id: orgId, connection_id: row.id, secret_ciphertext: ciphertext, key_version: 1, updated_at: new Date().toISOString(),
   }, { onConflict: "organization_id,connection_id" });
-  if (secretError) throw secretError;
-  await db.from("integration_connections").update({ secret_reference: "integration_credentials:" + row.id }).eq("organization_id", orgId).eq("id", row.id);
-  return row;
+  if (secretError) {
+    await db.from("integration_connections").update({ status: "error", last_error: "No se pudieron guardar las credenciales cifradas." }).eq("organization_id", orgId).eq("id", row.id);
+    throw secretError;
+  }
+  const { data: connected, error: readyError } = await db.from("integration_connections")
+    .update({ status: "connected", secret_reference: "integration_credentials:" + row.id, last_error: null, updated_at: new Date().toISOString() })
+    .eq("organization_id", orgId).eq("id", row.id)
+    .select("id,provider,display_name,status,last_synced_at,updated_at").single();
+  if (readyError) throw readyError;
+  return connected;
 }
 async function loadCredential(db: any, orgId: string, connectionId: string) {
   const { data: row, error } = await db.from("integration_connections")
