@@ -4,7 +4,8 @@ const corsHeaders={"Access-Control-Allow-Origin":allowedOrigin,"Access-Control-A
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:corsHeaders});
 const n=(v:unknown)=>Number.isFinite(Number(v))?Number(v):0;
 Deno.serve(async req=>{
- if(req.method!=="POST")return new Response("Method not allowed",{status:405});
+ if(req.method==="OPTIONS")return new Response(null,{status:204,headers:corsHeaders});
+ if(req.method!=="POST")return new Response("Method not allowed",{status:405,headers:{...corsHeaders,"Allow":"POST, OPTIONS"}});
  const url=Deno.env.get("SUPABASE_URL")!,anon=Deno.env.get("SUPABASE_ANON_KEY")!,service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
  const db=createClient(url,service);let currentOrg:string|null=null,currentRun:string|null=null;
  try{
