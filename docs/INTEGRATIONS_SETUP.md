@@ -15,26 +15,26 @@ This guide covers the first two server-side connectors: WooCommerce (read-only c
 
 ## Deployment prerequisites
 
-The Supabase project currently exists, but database access returned PostgreSQL authentication error `28P01` while listing migrations and applying DDL. Therefore the migration and functions have **not** been confirmed as deployed.
+Deployment status (12 Dec 2026): the core migrations and `secure_integration_credentials` migration are present in the connected Supabase project; `integration-hub` (JWT verification enabled) and `run-automations` (JWT verification disabled, with its own cron-secret check) are deployed and ACTIVE. The credential table was verified with RLS enabled, no SELECT for `anon` or `authenticated`, and SELECT reserved for `service_role`. The encryption secret and provider-specific credentials still need to be configured and tested before any external connection can be called operational.
 
-1. Restore working database access in the Supabase project dashboard and confirm that the core STOCKPULSE migrations are present:
+1. Confirm the already-applied core STOCKPULSE migrations are present:
    - `202612070001_stockpulse_saas_core.sql`
    - `202612070002_cloud_workspace_and_members.sql`
    - `202612070003_snapshot_concurrency_control.sql`
    - `202612070004_organization_business_profiles.sql`
-2. Apply `supabase/migrations/202612120001_secure_integration_credentials.sql`.
+2. The migration `202612120001_secure_integration_credentials.sql` is already applied in the connected project. Re-apply only if deploying to a separate Supabase project.
 3. Generate a 32-byte encryption key and base64 encode it, for example:
    ```sh
    openssl rand -base64 32
    ```
-4. Add the result as the Supabase Edge Function secret `INTEGRATION_ENCRYPTION_KEY`. Never commit the value or paste it into browser configuration.
-5. Deploy:
+4. Add the result as the Supabase Edge Function secret `INTEGRATION_ENCRYPTION_KEY` in [Supabase Function Secrets](https://supabase.com/dashboard/project/jwadsnhuoiqrrmesmsth/functions/secrets). Never commit the value or paste it into browser configuration. The deployment tool used for this project does not expose a secret-write operation, so this one-time secret entry must be done in the dashboard.
+5. The functions are already deployed and ACTIVE. Redeploy only after changing their source:
    ```sh
    supabase functions deploy integration-hub
    supabase functions deploy run-automations --no-verify-jwt
    ```
    Keep JWT verification enabled for `integration-hub`. The function validates the user's session and organization role itself as a second check.
-6. Confirm the deployment and check the Edge Function logs before testing with a real store.
+6. Confirm the secret is saved, then check Edge Function logs before testing with a real store.
 
 ## Connect WooCommerce
 
@@ -57,7 +57,7 @@ If a SKU is absent, STOCKPULSE assigns a stable `WC-<product id>` fallback. New 
 
 ## Current limitations and next connectors
 
-- Shopify, Microsoft Teams, Google Sheets, Xero and QuickBooks are planned, not live.
+- Shopify, Microsoft Teams, Google Sheets, Microsoft 365 / OneDrive, Xero and QuickBooks are planned, not live. The current Excel / CSV workflow is local file import/export, not OneDrive OAuth sync.
 - WooCommerce is currently read-only. Purchase-order creation, stock adjustments and fulfilment actions are not sent back to WooCommerce.
 - Sync is manual on demand at present; scheduled sync, webhook-triggered sync, incremental cursors and conflict resolution are future work.
 - No OAuth app registration or public marketplace listing has been completed.
