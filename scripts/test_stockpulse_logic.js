@@ -336,6 +336,7 @@ assert.equal(lifecycle.costsUnclassified,50,"legacy project costs without a paym
 assert.equal(lifecycle.closedProjectHasOpenTasks,true,"closed projects with unfinished tasks should be visibly flagged");
 assert.ok(serviceSource.includes("projectLifecycleSummary(p,tasks,state.serviceInvoices,state.operatingExpenses,state.cashMovements,today())"),"project list should combine task, invoice, collection and cost context");
 assert.ok(serviceSource.includes("No puedes reabrir una tarea de un proyecto completado o cancelado"),"task quick actions should guard closed-project reopening");
+assert.ok(serviceSource.includes('reopenBlocked=t.status==="Hecha"&&linkedProject&&["Completado","Cancelado"].includes(linkedProject.status)')&&serviceSource.includes('disabled title="Reactiva el proyecto para reabrir esta tarea"'),"the task list should visibly disable reopening while its project is closed");
 
 const economicsStart = serviceSource.indexOf("function projectEconomicsSummary(");
 const economicsEnd = serviceSource.indexOf("\nfunction render()", economicsStart);
