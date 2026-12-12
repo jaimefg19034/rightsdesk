@@ -262,9 +262,21 @@ async function googleSheetsConnect(input: any, db: any, orgId: string) {
     headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error("Google Sheets no permitió leer el documento (HTTP " + response.status + "). Compártelo con el correo de la cuenta de servicio y activa Sheets API.");
   const sheet = await response.json();
+  const range = text(input.range) || "A:Z";
+  if (!/^[A-Za-z0-9_ !:$.'-]{1,120}$/.test(range)) throw new Error("El rango de Google Sheets contiene caracteres no permitidos.");
+  const valuesUrl = "https://sheets.googleapis.com/v4/spreadsheets/" + encodeURIComponent(spreadsheetId) + "/values/" + encodeURIComponent(range);
+  const valuesResponse = await fetch(valuesUrl, { headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const valuesResult = await valuesResponse.json();
+  if (!valuesResponse.ok) throw new Error("No se pudo leer el rango seleccionado de Google Sheets (HTTP " + valuesResponse.status + ").");
+  const header = (valuesResult.values || [])[0] || [];
+  const normalized = header.map((v:any) => text(v).normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,""));
+  if (!["sku","referencia","codigo","product_sku"].some(x=>normalized.includes(x)) ||
+      !["nombre","name","producto","product"].some(x=>normalized.includes(x)) ||
+      !["stock","existencias","cantidad","quantity"].some(x=>normalized.includes(x)))
+    throw new Error("La primera fila del rango debe contener las columnas SKU, Nombre y Stock.");
   const connection = await saveConnection(db, orgId, "google_sheets", text(input.display_name) || text(sheet.properties?.title) || "Google Sheets",
-    { spreadsheet_id: spreadsheetId, service_account: serviceAccount, range: text(input.range) || "A:Z" }, ["spreadsheets.readonly"]);
-  return { connection, spreadsheet: text(sheet.properties?.title) };
+    { spreadsheet_id: spreadsheetId, service_account: serviceAccount, range }, ["spreadsheets.readonly"]);
+  return { connection, spreadsheet: text(sheet.properties?.title), columns_validated: true };
 }
 async function googleSheetsSync(db: any, orgId: string, userId: string | null, connectionId: string) {
   const { row, secret } = await loadCredential(db, orgId, connectionId);
@@ -278,6 +290,7 @@ async function googleSheetsSync(db: any, orgId: string, userId: string | null, c
   if (!response.ok) throw new Error("Google Sheets devolvió HTTP " + response.status + ". Comprueba permisos y rango.");
   const values: any[] = Array.isArray(result.values) ? result.values : [];
   if (values.length < 2) throw new Error("La hoja no contiene filas de datos debajo de la cabecera.");
+  if (values.length > 2001) throw new Error("El rango contiene más de 2.000 filas de datos. Divide la hoja en rangos más pequeños antes de sincronizar.");
   const norm = (v: any) => text(v).normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
   const headers = values[0].map(norm), index = (...keys: string[]) => headers.findIndex((h: string) => keys.includes(h));
   const skuCol = index("sku","referencia","codigo","product_sku"), nameCol = index("nombre","name","producto","product"), stockCol = index("stock","existencias","cantidad","quantity"), priceCol = index("precio","price"), categoryCol = index("categoria","category"), dailyCol = index("demanda_diaria","daily_demand","ventas_diarias"), leadCol = index("plazo","lead_time","lead_time_days");
