@@ -400,7 +400,7 @@ assert.equal(suppress(fingerprint,[{fingerprint,status:"pending",createdAt:"2026
 assert.equal(suppress(fingerprint,[{fingerprint,status:"drafted",createdAt:"2026-10-01T00:00:00Z"}],nowMs),true,"drafted tasks must remain deduplicated until resolved");
 assert.equal(suppress(fingerprint,[{fingerprint,status:"in_progress",createdAt:"2026-10-01T00:00:00Z"}],nowMs),true,"in-progress tasks must remain deduplicated indefinitely");
 assert.equal(suppress(fingerprint,[{fingerprint,status:"completed",completedAt:"2026-12-10T12:00:00Z"}],nowMs),true,"recently completed tasks must retain their cooldown");
-assert.equal(suppress(fingerprint,[{fingerprint,status:"dismissed",completedAt:"2026-12-10T12:00:00Z"}],nowMs),true,"recently dismissed tasks must retain their cooldown");
+assert.equal(suppress(fingerprint,[{fingerprint,status:"dismissed",dismissedAt:"2026-12-10T12:00:00Z"}],nowMs),true,"recently dismissed tasks must retain their cooldown");
 assert.equal(suppress(fingerprint,[{fingerprint,status:"completed",completedAt:"2026-12-01T00:00:00Z"}],nowMs),false,"old completed tasks may be recreated after the cooldown");
 assert.equal(suppress(fingerprint,[{fingerprint,status:"completed",completedAt:"invalid",createdAt:"2026-12-01T00:00:00Z"}],nowMs),false,"invalid closure timestamps must not create an endless cooldown");
 assert.equal(suppress(fingerprint+"-other",[{fingerprint,status:"pending"}],nowMs),false,"different entities must not block each other");
