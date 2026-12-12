@@ -17,6 +17,7 @@ It is not a replacement for POS, accounting, ecommerce or ERP systems. The initi
 - [MVP specification](product/STOCKPULSE_MVP.md)
 - [CEO and company operating model](company/OPERATING_MODEL.md)
 - [Build and validation board](TASKS.md)
+- [Scheduled cloud automation setup](docs/AUTOMATION_SCHEDULER_SETUP.md)
 
 ## Demo and current capabilities
 
@@ -28,7 +29,7 @@ Purchasing recommendations and purchase-order/receipt workflows with human revie
 
 The demand baseline is transparent and is not a validated machine-learning forecast. The local prototype stores its data in this browser.
 
-A Supabase multi-tenant foundation and cloud automation functions exist in the repository, but no live Supabase project has been provisioned and the migrations/functions/secrets are not deployed. Stripe, Resend and external integrations are not configured. Do not treat cloud persistence, email, billing or integrations as active until those services are configured and tested.
+A Supabase multi-tenant foundation and cloud automation functions exist in the repository. A daily GitHub Actions scheduler is prepared, but it is not operational until the database migrations are applied, the `run-automations` Edge Function is deployed, and the `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` GitHub Actions secrets are configured as documented in [the scheduler setup guide](docs/AUTOMATION_SCHEDULER_SETUP.md). Cloud persistence, scheduled execution, email, billing and external integrations must not be presented as live until each service is configured and tested. Stripe, Resend and external integrations are not yet configured.
 
 ## Product thesis
 
