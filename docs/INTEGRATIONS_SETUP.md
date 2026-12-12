@@ -57,7 +57,7 @@ If a SKU is absent, STOCKPULSE assigns a stable `WC-<product id>` fallback. New 
 
 ## Current limitations and next connectors
 
-- Microsoft 365 / OneDrive, Xero and QuickBooks still require OAuth implementations and provider app registration. The current Excel / CSV workflow is local file import/export, not OneDrive OAuth sync.
+- Xero and QuickBooks still require OAuth implementations and provider app registration. Microsoft OneDrive OAuth and read-only Excel sync are implemented but require an Entra app registration and server secrets. The current Excel / CSV workflow is local file import/export, not OneDrive OAuth sync.
 - WooCommerce is currently read-only. Purchase-order creation, stock adjustments and fulfilment actions are not sent back to WooCommerce.
 - Commerce and Google Sheets sync can be run manually from Integraciones and are also included in an hourly GitHub Actions workflow. The workflow requires `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` GitHub Actions secrets. Provider webhooks, incremental cursors and cross-system conflict resolution remain future work.
 - No OAuth app registration or public marketplace listing has been completed.
@@ -109,3 +109,22 @@ Security note: service-account JSON includes a private key. It is sent only to t
 ## Scheduled synchronization
 
 The workflow `.github/workflows/stockpulse-integration-sync.yml` requests a sync every hour and can also be started manually from GitHub Actions. It processes connected WooCommerce, Shopify and Google Sheets connections sequentially. A failure on one connection is recorded in that connection's `last_error` and does not stop the remaining providers. It uses the same `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` GitHub Actions secrets as the cloud automation scheduler. The Edge Function accepts the cron path only when the header matches the server-side secret; ordinary app requests still require a valid Supabase user session and organization role.
+
+
+## Microsoft OneDrive / Excel Online
+
+The Microsoft OAuth start and callback are implemented in `supabase/functions/microsoft-oauth`. The Edge Function validates the initiating Supabase session and organization owner/admin role, stores a hashed, single-use OAuth state with a 10-minute expiry, exchanges the authorization code server-side, and encrypts access/refresh tokens using the same AES-256-GCM key as other integrations.
+
+### Microsoft Entra setup
+
+1. Register a web application in Microsoft Entra ID.
+2. Add this exact redirect URI as a Web redirect: `https://<SUPABASE_PROJECT_REF>.supabase.co/functions/v1/microsoft-oauth`. If you set `MICROSOFT_REDIRECT_URI`, it must match this registered URI exactly.
+3. Add delegated Microsoft Graph permissions: `User.Read` and `Files.Read`. The application also requests `offline_access` so it can refresh tokens without asking the user to sign in each hour.
+4. Create a client secret and configure these Supabase Function Secrets: `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID` (optional; defaults to `common`), `MICROSOFT_REDIRECT_URI` (optional if using the default), and `APP_BASE_URL` (the exact public STOCKPULSE app URL to return to).
+5. Keep `INTEGRATION_ENCRYPTION_KEY` configured. Never put Microsoft client secrets in browser code or GitHub source.
+6. In STOCKPULSE → Integraciones, enter the path of a workbook in the signed-in user's OneDrive, for example `STOCKPULSE/Inventario.xlsx`, then authorize Microsoft.
+7. The first worksheet is selected by default; a worksheet name can be specified. The default import range is `A1:Z2001`. Required headers: `SKU`, `Nombre`, `Stock`. Optional: `Precio`, `Categoría`, `Demanda diaria`, `Plazo`.
+8. Sync downloads the original workbook with the delegated `Files.Read` permission and parses it server-side. It is read-only, supports `.xlsx` and `.xlsm`, and enforces a 15 MB file limit and 2,000 data-row limit. STOCKPULSE never writes to the source workbook.
+9. Access tokens are refreshed server-side. Revoked consent or an expired/revoked refresh token is reported on the connection; disconnect and authorize again to recover.
+
+The implementation deliberately downloads the file rather than using Microsoft Graph's Excel worksheet range APIs: those specific workbook endpoints currently document `Files.ReadWrite` as their least-privileged delegated scope, while the file-content download supports a read-only scope. This preserves the connector's read-only permission model.
