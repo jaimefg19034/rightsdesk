@@ -91,9 +91,32 @@ missing_email = [item for item in required_email if item not in email_source]
 if missing_email:
     raise SystemExit("Missing supplier email delivery safeguards: " + ", ".join(missing_email))
 
+integration_function = ROOT / "supabase" / "functions" / "integration-hub" / "index.ts"
+integration_migration = ROOT / "supabase" / "migrations" / "202612120001_secure_integration_credentials.sql"
+integration_docs = ROOT / "docs" / "INTEGRATIONS_SETUP.md"
+for required_path in [integration_function, integration_migration, integration_docs]:
+    if not required_path.exists():
+        raise SystemExit("Missing integration implementation file: " + str(required_path))
+integration_source = integration_function.read_text(encoding="utf-8")
+for marker in ["AES-GCM", "INTEGRATION_ENCRYPTION_KEY", "integration_credentials", "connect_woocommerce", "sync_woocommerce", "connect_slack", "test_slack", 'redirect: "error"', "AbortSignal.timeout", "workspace_snapshots", "snapshot.version", "consumer_secret", "hooks.slack.com"]:
+    if marker not in integration_source:
+        raise SystemExit("Missing secure integration marker: " + marker)
+integration_sql = integration_migration.read_text(encoding="utf-8")
+for marker in ["integration_credentials", "enable row level security", "revoke all", "service_role", "secret_ciphertext"]:
+    if marker not in integration_sql:
+        raise SystemExit("Missing integration credential security migration marker: " + marker)
+integration_docs_text = integration_docs.read_text(encoding="utf-8")
+for marker in ["Read", "AES-256-GCM", "INTEGRATION_ENCRYPTION_KEY", "sync", "Slack", "500"]:
+    if marker not in integration_docs_text:
+        raise SystemExit("Missing integration setup documentation marker: " + marker)
+
 cloud_ui = (ROOT / "prototype" / "stockpulse" / "saas.js").read_text(encoding="utf-8")
 required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube primero el espacio de trabajo", "result.scanned", "window.stockpulseSaasIsReady", "window.stockpulseSaasRunAutomations"]
 required_task_approval = ['select("id").maybeSingle()', "La tarea ya no está pendiente", "automation_task_approved", "automation_task_dismissed"]
+required_integrations_ui = ["integrationAction", "connectWooCommerce", "connectSlack", "syncWooCommerce", "testSlack", "refreshIntegrations", "saasWooConnectForm", "saasSlackConnectForm", "data-integration-sync", "data-integration-test"]
+for marker in required_integrations_ui:
+    if marker not in cloud_ui and marker not in source:
+        raise SystemExit("Missing integration UI marker: " + marker)
 missing_task_approval = [item for item in required_task_approval if item not in cloud_ui]
 if missing_task_approval:
     raise SystemExit("Missing cloud task approval safeguards: " + ", ".join(missing_task_approval))
