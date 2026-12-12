@@ -9,7 +9,7 @@ This repository workflow invokes the cloud runner every day at **06:00 UTC** and
 
 ## One-time setup
 
-1. Deploy the Edge Function to the connected Supabase project:
+1. The `run-automations` Edge Function is already deployed and ACTIVE in the connected Supabase project. Redeploy only after changing its source:
 
    ```bash
    supabase functions deploy run-automations --no-verify-jwt
@@ -21,7 +21,7 @@ This repository workflow invokes the cloud runner every day at **06:00 UTC** and
    openssl rand -hex 32
    ```
 
-3. Set the same secret in Supabase Edge Function secrets:
+3. Set the same secret in Supabase Edge Function secrets through the dashboard. The deployment connector does not provide a secret-write operation:
 
    ```bash
    supabase secrets set AUTOMATION_CRON_SECRET=YOUR_GENERATED_SECRET
@@ -29,7 +29,7 @@ This repository workflow invokes the cloud runner every day at **06:00 UTC** and
 
    Supabase provides `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` to deployed Edge Functions. Never expose the service-role key in the browser or GitHub workflow.
 
-4. In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret** and add:
+4. In the GitHub repository, open [Settings → Secrets and variables → Actions](https://github.com/jaimefg19034/StockPulse/settings/secrets/actions) and add:
    - `SUPABASE_URL`: the project URL, for example `https://your-project-ref.supabase.co`.
    - `AUTOMATION_CRON_SECRET`: exactly the same random secret configured in Supabase.
 
