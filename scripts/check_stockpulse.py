@@ -78,6 +78,9 @@ required_cloud = ["dataQuality", "data_quality", "dedupeSince", "complete_produc
 missing_cloud = [item for item in required_cloud if item not in cloud_source]
 if missing_cloud:
     raise SystemExit("Missing cloud automation safeguards: " + ", ".join(missing_cloud))
+for marker in ["recentlyResolvedTasks", "openTasks", "range(offset,offset+999)", '["pending","approved","in_progress"]', '["completed","dismissed"]']:
+    if marker not in cloud_source:
+        raise SystemExit("Missing automation deduplication safeguard: " + marker)
 
 email_function = ROOT / "supabase" / "functions" / "send-supplier-email" / "index.ts"
 if not email_function.exists():
