@@ -80,10 +80,15 @@ if missing_cloud:
     raise SystemExit("Missing cloud automation safeguards: " + ", ".join(missing_cloud))
 
 cloud_ui = (ROOT / "prototype" / "stockpulse" / "saas.js").read_text(encoding="utf-8")
-required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube primero el espacio de trabajo", "result.scanned"]
+required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube primero el espacio de trabajo", "result.scanned", "window.stockpulseSaasIsReady", "window.stockpulseSaasRunAutomations"]
 missing_cloud_ui = [item for item in required_cloud_ui if item not in cloud_ui]
 if missing_cloud_ui:
     raise SystemExit("Missing cloud automation UI safeguards: " + ", ".join(missing_cloud_ui))
+
+automation_html_required = ['id="runCloudAutomationScan"', 'id="cloudAutomationRunNote"', 'id="openCloudSettings"']
+missing_automation_html = [item for item in automation_html_required if item not in source]
+if missing_automation_html:
+    raise SystemExit("Missing operations-centre cloud controls: " + ", ".join(missing_automation_html))
 
 if "SUPABASE_SERVICE_ROLE_KEY" in browser_scripts or "service_role" in browser_scripts.lower():
     raise SystemExit("A service-role secret must never appear in browser JavaScript")
