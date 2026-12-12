@@ -74,7 +74,7 @@ automation_function = ROOT / "supabase" / "functions" / "run-automations" / "ind
 if not automation_function.exists():
     raise SystemExit("Missing cloud automation function")
 cloud_source = automation_function.read_text(encoding="utf-8")
-required_cloud = ["dataQuality", "data_quality", "dedupeSince", "complete_product_data", "n(supplier?.lead)", 'req.method==="OPTIONS"', "staleRunning", "15*60*1000"]
+required_cloud = ["dataQuality", "data_quality", "dedupeSince", "complete_product_data", "n(supplier?.lead)", 'req.method==="OPTIONS"', "staleRunning", "15*60*1000", 'req.headers.get("x-cron-secret")']
 missing_cloud = [item for item in required_cloud if item not in cloud_source]
 if missing_cloud:
     raise SystemExit("Missing cloud automation safeguards: " + ", ".join(missing_cloud))
@@ -84,6 +84,19 @@ required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube pri
 missing_cloud_ui = [item for item in required_cloud_ui if item not in cloud_ui]
 if missing_cloud_ui:
     raise SystemExit("Missing cloud automation UI safeguards: " + ", ".join(missing_cloud_ui))
+
+scheduler_workflow = ROOT / ".github" / "workflows" / "stockpulse-automation-scheduler.yml"
+scheduler_doc = ROOT / "docs" / "AUTOMATION_SCHEDULER_SETUP.md"
+if not scheduler_workflow.exists() or not scheduler_doc.exists():
+    raise SystemExit("Missing scheduled cloud automation workflow or setup documentation")
+scheduler_yaml = scheduler_workflow.read_text(encoding="utf-8")
+scheduler_docs = scheduler_doc.read_text(encoding="utf-8")
+for marker in ["schedule:", 'cron: "0 6 * * *"', "workflow_dispatch:", "SUPABASE_URL", "AUTOMATION_CRON_SECRET", "x-cron-secret:", "/functions/v1/run-automations", "curl"]:
+    if marker not in scheduler_yaml:
+        raise SystemExit("Missing scheduled automation workflow marker: " + marker)
+for marker in ["06:00 UTC", "supabase functions deploy run-automations", "supabase secrets set AUTOMATION_CRON_SECRET", "Settings → Secrets and variables → Actions", "human approval"]:
+    if marker not in scheduler_docs:
+        raise SystemExit("Missing scheduler setup documentation marker: " + marker)
 
 automation_html_required = ['id="runCloudAutomationScan"', 'id="cloudAutomationRunNote"', 'id="openCloudSettings"']
 missing_automation_html = [item for item in automation_html_required if item not in source]
