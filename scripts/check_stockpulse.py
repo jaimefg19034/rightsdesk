@@ -98,7 +98,7 @@ for marker in ["06:00 UTC", "supabase functions deploy run-automations", "supaba
     if marker not in scheduler_docs:
         raise SystemExit("Missing scheduler setup documentation marker: " + marker)
 
-automation_html_required = ['id="runCloudAutomationScan"', 'id="cloudAutomationRunNote"', 'id="openCloudSettings"']
+automation_html_required = ['id="runCloudAutomationScan"', 'id="cloudAutomationRunNote"', 'id="openCloudSettings"', "La ejecución diaria automática está preparada en GitHub Actions"]
 missing_automation_html = [item for item in automation_html_required if item not in source]
 if missing_automation_html:
     raise SystemExit("Missing operations-centre cloud controls: " + ", ".join(missing_automation_html))
