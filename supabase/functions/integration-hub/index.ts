@@ -222,6 +222,95 @@ async function shopifySync(db: any, orgId: string, userId: string, connectionId:
     summary: "Shopify sincronizado: " + imported + " variantes", metadata: { provider: "shopify", variants: imported, stock_values_updated: stockUpdated, snapshot_version: nextVersion } });
   return { variants: imported, stock_values_updated: stockUpdated, snapshot_version: nextVersion, note: "Importación de la primera página (máximo 250 productos). Las ventas históricas no se importan en esta versión." };
 }
+
+function b64url(bytes: Uint8Array): string {
+  let binary = ""; for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+function pemBytes(pem: string): Uint8Array {
+  const clean = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  return Uint8Array.from(atob(clean), (char) => char.charCodeAt(0));
+}
+async function googleAccessToken(serviceAccount: any): Promise<string> {
+  const email = text(serviceAccount.client_email), key = text(serviceAccount.private_key);
+  if (!email.endsWith(".iam.gserviceaccount.com") || !key.includes("BEGIN PRIVATE KEY"))
+    throw new Error("El JSON debe ser una clave de cuenta de servicio de Google válida.");
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claims = b64url(new TextEncoder().encode(JSON.stringify({ iss: email, scope: "https://www.googleapis.com/auth/spreadsheets.readonly", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 })));
+  const unsigned = header + "." + claims;
+  const privateKey = await crypto.subtle.importKey("pkcs8", pemBytes(key), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(unsigned)));
+  const assertion = unsigned + "." + b64url(signature);
+  const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }), redirect: "error", signal: AbortSignal.timeout(15000) });
+  const result = await response.json();
+  if (!response.ok || !result.access_token) throw new Error("Google no pudo emitir un token de acceso. Revisa la clave de servicio y la API de Sheets.");
+  return result.access_token;
+}
+function validSpreadsheetId(value: string): string {
+  const id = text(value);
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(id)) throw new Error("Introduce un ID de Google Spreadsheet válido.");
+  return id;
+}
+async function googleSheetsConnect(input: any, db: any, orgId: string) {
+  const spreadsheetId = validSpreadsheetId(input.spreadsheet_id);
+  let serviceAccount: any;
+  try { serviceAccount = JSON.parse(text(input.service_account_json)); } catch { throw new Error("El JSON de cuenta de servicio no es válido."); }
+  const token = await googleAccessToken(serviceAccount);
+  const response = await fetch("https://sheets.googleapis.com/v4/spreadsheets/" + encodeURIComponent(spreadsheetId) + "?fields=spreadsheetId,properties.title", {
+    headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error("Google Sheets no permitió leer el documento (HTTP " + response.status + "). Compártelo con el correo de la cuenta de servicio y activa Sheets API.");
+  const sheet = await response.json();
+  const connection = await saveConnection(db, orgId, "google_sheets", text(input.display_name) || text(sheet.properties?.title) || "Google Sheets",
+    { spreadsheet_id: spreadsheetId, service_account: serviceAccount, range: text(input.range) || "A:Z" }, ["spreadsheets.readonly"]);
+  return { connection, spreadsheet: text(sheet.properties?.title) };
+}
+async function googleSheetsSync(db: any, orgId: string, userId: string, connectionId: string) {
+  const { row, secret } = await loadCredential(db, orgId, connectionId);
+  if (row.provider !== "google_sheets" || row.status !== "connected") throw new Error("La conexión seleccionada no es Google Sheets activa.");
+  const token = await googleAccessToken(secret.service_account);
+  const range = text(secret.range) || "A:Z";
+  if (!/^[A-Za-z0-9_ !:$.'-]{1,120}$/.test(range)) throw new Error("El rango de Google Sheets contiene caracteres no permitidos.");
+  const url = "https://sheets.googleapis.com/v4/spreadsheets/" + encodeURIComponent(validSpreadsheetId(secret.spreadsheet_id)) + "/values/" + encodeURIComponent(range);
+  const response = await fetch(url, { headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(20000) });
+  const result = await response.json();
+  if (!response.ok) throw new Error("Google Sheets devolvió HTTP " + response.status + ". Comprueba permisos y rango.");
+  const values: any[] = Array.isArray(result.values) ? result.values : [];
+  if (values.length < 2) throw new Error("La hoja no contiene filas de datos debajo de la cabecera.");
+  const norm = (v: any) => text(v).normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const headers = values[0].map(norm), index = (...keys: string[]) => headers.findIndex((h: string) => keys.includes(h));
+  const skuCol = index("sku","referencia","codigo","product_sku"), nameCol = index("nombre","name","producto","product"), stockCol = index("stock","existencias","cantidad","quantity"), priceCol = index("precio","price"), categoryCol = index("categoria","category"), dailyCol = index("demanda_diaria","daily_demand","ventas_diarias"), leadCol = index("plazo","lead_time","lead_time_days");
+  if (skuCol < 0 || nameCol < 0 || stockCol < 0) throw new Error("La hoja debe incluir cabeceras SKU, Nombre y Stock. Precio, Categoría, Demanda diaria y Plazo son opcionales.");
+  const { data: snapshot, error } = await db.from("workspace_snapshots").select("payload,version").eq("organization_id", orgId).maybeSingle();
+  if (error) throw error;
+  if (!snapshot?.payload) throw new Error("Sube primero una copia cloud de tu espacio de trabajo.");
+  const payload = snapshot.payload, products = Array.isArray(payload.products) ? payload.products : [];
+  const bySku = new Map<string, any>(products.map((p: any) => [text(p.sku).toLowerCase(), p]));
+  const number = (v: any) => { const n = Number(String(v ?? "").replace(",", ".")); return Number.isFinite(n) ? n : null; };
+  let created = 0, updated = 0;
+  for (const valuesRow of values.slice(1, 2001)) {
+    const sku = text(valuesRow[skuCol]); if (!sku) continue;
+    const key = sku.toLowerCase(); let product = bySku.get(key);
+    if (!product) { product = { id: "sheets-" + b64url(new TextEncoder().encode(sku)), sku, name: text(valuesRow[nameCol]) || sku, stock: 0, cost: 0, price: 0, daily: 0, lead: 0, incoming: 0, buffer: 0, sold7: [], externalSource: "google_sheets" }; products.push(product); bySku.set(key, product); created++; } else updated++;
+    product.name = text(valuesRow[nameCol]) || product.name;
+    const stock = number(valuesRow[stockCol]); if (stock !== null) product.stock = Math.max(0, stock);
+    if (priceCol >= 0) { const price = number(valuesRow[priceCol]); if (price !== null) product.price = price; }
+    if (categoryCol >= 0 && text(valuesRow[categoryCol])) product.category = text(valuesRow[categoryCol]);
+    if (dailyCol >= 0) { const daily = number(valuesRow[dailyCol]); if (daily !== null) product.daily = Math.max(0, daily); }
+    if (leadCol >= 0) { const lead = number(valuesRow[leadCol]); if (lead !== null) product.lead = Math.max(0, lead); }
+    product.externalSource = "google_sheets";
+  }
+  payload.products = products;
+  const nextVersion = Number(snapshot.version || 0) + 1;
+  const { data: saved, error: saveError } = await db.from("workspace_snapshots").update({ payload, version: nextVersion, updated_by: userId, updated_at: new Date().toISOString() }).eq("organization_id", orgId).eq("version", snapshot.version).select("version").maybeSingle();
+  if (saveError) throw saveError; if (!saved) throw new Error("La copia cloud cambió durante la sincronización. Vuelve a intentarlo.");
+  const now = new Date().toISOString();
+  await db.from("integration_connections").update({ last_synced_at: now, last_error: null, updated_at: now }).eq("organization_id", orgId).eq("id", connectionId);
+  await db.from("activity_events").insert({ organization_id: orgId, actor_id: userId, event_type: "integration_sync_completed", entity_type: "integration_connection", entity_id: connectionId, summary: "Google Sheets sincronizado: " + (created + updated) + " productos", metadata: { provider: "google_sheets", created, updated, snapshot_version: nextVersion } });
+  return { created, updated, rows: Math.min(values.length - 1, 2000), snapshot_version: nextVersion, note: "Importación de solo lectura; los cambios en STOCKPULSE no se escriben de vuelta en la hoja." };
+}
+
 function validTeamsWebhook(raw: string): URL {
   const url = new URL(raw);
   if (url.protocol !== "https:" || !(url.hostname === "webhook.office.com" || url.hostname.endsWith(".webhook.office.com") || url.hostname === "logic.azure.com" || url.hostname.endsWith(".logic.azure.com")) || url.username || url.password)
@@ -350,7 +439,7 @@ Deno.serve(async (req: Request) => {
       .select("role").eq("organization_id", orgId).eq("user_id", user.id).maybeSingle();
     if (memberError) throw memberError;
     if (!member) throw new Error("You are not a member of this organization.");
-    const adminOnly = ["connect_woocommerce", "connect_slack", "connect_shopify", "connect_teams", "disconnect", "test_slack", "test_teams"];
+    const adminOnly = ["connect_woocommerce", "connect_slack", "connect_shopify", "connect_teams", "connect_google_sheets", "disconnect", "test_slack", "test_teams"];
     if (adminOnly.includes(action) && !["owner", "admin"].includes(member.role))
       throw new Error("Only an owner or admin can configure integrations.");
     if (!["owner", "admin", "manager", "operator"].includes(member.role))
@@ -359,12 +448,17 @@ Deno.serve(async (req: Request) => {
     if (action === "connect_slack") return json({ ok: true, ...(await slackConnect(input, db, orgId)) });
     if (action === "connect_shopify") return json({ ok: true, ...(await shopifyConnect(input, db, orgId)) });
     if (action === "connect_teams") return json({ ok: true, ...(await teamsConnect(input, db, orgId)) });
+    if (action === "connect_google_sheets") return json({ ok: true, ...(await googleSheetsConnect(input, db, orgId)) });
     if (action === "list") {
       const { data, error } = await db.from("integration_connections")
         .select("id,provider,display_name,status,granted_scopes,last_synced_at,last_error,updated_at")
         .eq("organization_id", orgId).order("created_at", { ascending: false });
       if (error) throw error;
       return json({ ok: true, connections: data || [] });
+    }
+    if (action === "sync_google_sheets") {
+      if (!connectionId) throw new Error("Connection is required.");
+      return json({ ok: true, result: await googleSheetsSync(db, orgId, user.id, connectionId) });
     }
     if (action === "sync_shopify") {
       if (!connectionId) throw new Error("Connection is required.");
