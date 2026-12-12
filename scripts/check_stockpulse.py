@@ -142,6 +142,10 @@ for marker in ["06:00 UTC", "supabase functions deploy run-automations", "supaba
         raise SystemExit("Missing scheduler setup documentation marker: " + marker)
 
 automation_html_required = ['id="runCloudAutomationScan"', 'id="cloudAutomationRunNote"', 'id="openCloudSettings"', "La ejecución diaria automática está preparada en GitHub Actions"]
+excel_workflow_required = ["function downloadExcelTemplate()", "stockpulse-plantilla-operativa.xlsx", "name:\"Inventario\"", "name:\"Ventas\"", "name:\"Proveedores\"", "name:\"Reglas\"", "Informe automatizaciones Excel", "name:\"Ejecuciones\""]
+for marker in excel_workflow_required:
+    if marker not in source:
+        raise SystemExit("Missing Excel workflow capability: " + marker)
 missing_automation_html = [item for item in automation_html_required if item not in source]
 if missing_automation_html:
     raise SystemExit("Missing operations-centre cloud controls: " + ", ".join(missing_automation_html))
