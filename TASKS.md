@@ -1,6 +1,9 @@
 # STOCKPULSE — Build and validation board
 
 ## Product direction
+- [x] Add end-to-end product execution plan: initial segment, complete workflow, exception data contract, automation safety ladder, release gates, discovery and metrics (2026-12-12)
+- [ ] Execute P0 reliability/browser QA before adding major feature breadth; record reproducible defects and fixes
+- [ ] Validate spreadsheet-first purchasing workflow with 10 operators, 3 permitted sanitized examples and 2 supervised pilot expressions of interest
 - [x] Select STOCKPULSE: operations intelligence and exception automation
 - [x] Research operator pain, competition, feature gaps and risks
 - [x] Define spreadsheet-first purchasing and supplier-exception workflow with transparent calculations
