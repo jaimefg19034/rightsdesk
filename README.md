@@ -19,6 +19,7 @@ It is not a replacement for POS, accounting, ecommerce or ERP systems. The initi
 - [Build and validation board](TASKS.md)
 - [Scheduled cloud automation setup](docs/AUTOMATION_SCHEDULER_SETUP.md)
 - [External integrations setup and security](docs/INTEGRATIONS_SETUP.md)
+- [Excel workflows and workbook templates](docs/EXCEL_WORKFLOWS.md)
 
 ## Demo and current capabilities
 
