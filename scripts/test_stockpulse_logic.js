@@ -427,7 +427,7 @@ assert.ok(html.includes('task.type==="custom_rule"&&task.actionType==="prepare_o
 assert.ok(html.includes('draft.status="draft";task.draftNeedsReview=false'),"reviewing an updated draft should clear its stale-data warning");
 
 
-const automationStart=html.indexOf("const automationRuleCatalog=["),automationEnd=html.indexOf("\\nfunction renderAutomationCenter(",automationStart);
+const automationStart=html.indexOf("const automationRuleCatalog=["),automationEnd=html.indexOf("\nfunction renderAutomationCenter(",automationStart);
 assert.ok(automationStart>=0&&automationEnd>automationStart,"local automation engine should be independently executable");
 const automationState={
  products:[{id:"P1",sku:"SKU-1",name:"Producto bajo umbral",stock:5,supplier:"Proveedor A"}],
@@ -450,7 +450,7 @@ const automationState={
 };
 const automationContext={state:automationState,Date,Math,isoToday:()=>today,orderOutstanding:o=>Math.max(0,Number(o.quantity||0)-Number(o.acceptedQty||0)),calc:()=>({status:"healthy",qty:0,cover:10}),num:(v,d=1)=>Number(v||0).toFixed(d),money:v=>"€"+Number(v||0).toFixed(0),save:()=>{},toast:()=>{}};
 vm.createContext(automationContext);
-vm.runInContext(html.slice(automationStart,automationEnd)+"\\nthis.runAutomationScan=runAutomationScan;",automationContext);
+vm.runInContext(html.slice(automationStart,automationEnd)+"\nthis.runAutomationScan=runAutomationScan;",automationContext);
 const firstRun=automationContext.runAutomationScan();
 assert.equal(firstRun.matched,5,"all five enabled custom triggers should generate one signal each");
 assert.equal(firstRun.created,5,"first scan should create five tasks");
