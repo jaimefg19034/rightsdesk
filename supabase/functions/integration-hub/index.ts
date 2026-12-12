@@ -561,7 +561,11 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
       return json({ ok: true, connections: data || [] });
     }
-    if (action === "sync_microsoft_onedrive") {\n      if (!connectionId) throw new Error("Connection is required.");\n      return json({ ok: true, result: await microsoftOneDriveSync(db, orgId, user.id, connectionId) });\n    }\n    if (action === "sync_google_sheets") {
+    if (action === "sync_microsoft_onedrive") {
+      if (!connectionId) throw new Error("Connection is required.");
+      return json({ ok: true, result: await microsoftOneDriveSync(db, orgId, user.id, connectionId) });
+    }
+    if (action === "sync_google_sheets") {
       if (!connectionId) throw new Error("Connection is required.");
       return json({ ok: true, result: await googleSheetsSync(db, orgId, user.id, connectionId) });
     }
