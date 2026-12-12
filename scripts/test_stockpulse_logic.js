@@ -288,10 +288,10 @@ console.log("STOCKPULSE receivables/payables tests passed: partial settlement, p
 
 
 const lifecycleStart=serviceSource.indexOf("function canTransitionTaskStatus(");
-const lifecycleEnd=serviceSource.indexOf("\\nfunction projectEconomicsSummary(",lifecycleStart);
+const lifecycleEnd=serviceSource.indexOf("\nfunction projectEconomicsSummary(",lifecycleStart);
 assert.ok(lifecycleStart>=0&&lifecycleEnd>lifecycleStart,"project lifecycle helpers should be present and independently testable");
 const lifecycleContext={};vm.createContext(lifecycleContext);
-vm.runInContext(serviceSource.slice(lifecycleStart,lifecycleEnd)+"\\nthis.canTransitionTaskStatus=canTransitionTaskStatus;this.projectLifecycleSummary=projectLifecycleSummary;",lifecycleContext);
+vm.runInContext(serviceSource.slice(lifecycleStart,lifecycleEnd)+"\nthis.canTransitionTaskStatus=canTransitionTaskStatus;this.projectLifecycleSummary=projectLifecycleSummary;",lifecycleContext);
 const completedProject={id:"P1",status:"Completado"},activeProject={id:"P2",status:"En curso"};
 assert.equal(lifecycleContext.canTransitionTaskStatus(completedProject,"Hecha","Por hacer"),false,"closed projects must not silently reopen completed tasks");
 assert.equal(lifecycleContext.canTransitionTaskStatus(completedProject,"Por hacer","En curso"),false,"closed projects must not restart unfinished work without reactivation");
