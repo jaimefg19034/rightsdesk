@@ -388,3 +388,34 @@ assert.ok(serviceSource.includes("<th>Margen s/ facturado</th>"), "project econo
 assert.ok(serviceSource.includes("data-economics-project="), "project economics rows should provide a project-specific navigation action");
 assert.ok(serviceSource.includes("economicsProject.dataset.economicsProject"), "project economics navigation should filter by stable project ID");
 console.log("STOCKPULSE project economics tests passed: expected value, issued invoices, confirmed/pending collections, direct costs and remaining receivables.");
+
+
+const suppressionStart=html.indexOf("function automationTaskSuppressed(");
+const suppressionEnd=html.indexOf("\\nfunction completeAutomationTask(",suppressionStart);
+assert.ok(suppressionStart>=0&&suppressionEnd>suppressionStart,"automation deduplication helper should be independently testable");
+const suppressionContext={};vm.createContext(suppressionContext);
+vm.runInContext(html.slice(suppressionStart,suppressionEnd)+"\\nthis.automationTaskSuppressed=automationTaskSuppressed;",suppressionContext);
+const suppress=suppressionContext.automationTaskSuppressed,nowMs=Date.parse("2026-12-12T12:00:00Z"),fingerprint="replenishment:SKU-1";
+assert.equal(suppress(fingerprint,[{fingerprint,status:"pending",createdAt:"2026-10-01T00:00:00Z"}],nowMs),true,"old open automation tasks must suppress duplicate creation indefinitely");
+assert.equal(suppress(fingerprint,[{fingerprint,status:"drafted",createdAt:"2026-10-01T00:00:00Z"}],nowMs),true,"drafted tasks must remain deduplicated until resolved");
+assert.equal(suppress(fingerprint,[{fingerprint,status:"in_progress",createdAt:"2026-10-01T00:00:00Z"}],nowMs),true,"in-progress tasks must remain deduplicated indefinitely");
+assert.equal(suppress(fingerprint,[{fingerprint,status:"completed",completedAt:"2026-12-10T12:00:00Z"}],nowMs),true,"recently completed tasks must retain their cooldown");
+assert.equal(suppress(fingerprint,[{fingerprint,status:"dismissed",completedAt:"2026-12-10T12:00:00Z"}],nowMs),true,"recently dismissed tasks must retain their cooldown");
+assert.equal(suppress(fingerprint,[{fingerprint,status:"completed",completedAt:"2026-12-01T00:00:00Z"}],nowMs),false,"old completed tasks may be recreated after the cooldown");
+assert.equal(suppress(fingerprint,[{fingerprint,status:"completed",completedAt:"invalid",createdAt:"2026-12-01T00:00:00Z"}],nowMs),false,"invalid closure timestamps must not create an endless cooldown");
+assert.equal(suppress(fingerprint+"-other",[{fingerprint,status:"pending"}],nowMs),false,"different entities must not block each other");
+const dateStart=html.indexOf("function validAutomationDate("),dateEnd=html.indexOf("\\nfunction runAutomationScan(",dateStart);
+assert.ok(dateStart>=0&&dateEnd>dateStart,"automation date validator should be independently testable");
+const dateContext={};vm.createContext(dateContext);
+vm.runInContext(html.slice(dateStart,dateEnd)+"\\nthis.validAutomationDate=validAutomationDate;",dateContext);
+assert.equal(dateContext.validAutomationDate("2026-12-12"),true,"valid ISO calendar dates should pass");
+assert.equal(dateContext.validAutomationDate("2026-02-30"),false,"impossible calendar dates should be rejected");
+assert.equal(dateContext.validAutomationDate("12/12/2026"),false,"locale-formatted dates should be rejected");
+assert.equal(dateContext.validAutomationDate(""),false,"empty dates should be rejected");
+assert.ok(html.includes('id="customAutomationForm"')&&html.includes('id="customAutomationRules"'),"operators should be able to create and manage custom automations");
+for(const trigger of ["stock_below","late_purchase","supplier_reliability","overdue_service_task","overdue_invoice"])assert.ok(html.includes('rule.trigger==="'+trigger+'"'),"custom rule engine should evaluate "+trigger);
+assert.ok(html.includes('data-custom-auto-toggle=')&&html.includes('data-custom-auto-delete='),"custom automation rules should support pause/resume and deletion");
+assert.ok(html.includes('action==="review-draft"')&&html.includes('type:"textarea"'),"drafts should be editable in a review flow rather than silently marked complete");
+assert.ok(html.includes('createPurchaseOrder(t.sku,t.id)')&&!html.includes("activeAutomationTaskId"),"purchase approval must bind to the exact task and cancellation must not leave a stale task pointer");
+assert.ok(html.includes("duplicados evitados")&&html.includes("suppressed"),"automation run history should disclose deduplicated signals");
+console.log("STOCKPULSE automation tests passed: deduplication, cooldown, date validation, custom rules and approval-safe actions.");
