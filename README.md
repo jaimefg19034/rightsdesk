@@ -11,6 +11,7 @@ It is not a replacement for POS, accounting, ecommerce or ERP systems. The initi
 
 ## Start here
 - [Product strategy and scope](docs/STOCKPULSE_PRODUCT_STRATEGY.md)
+- [Product execution, QA and validation plan](docs/PRODUCT_EXECUTION_PLAN.md)
 - [Open the functional demo source](prototype/stockpulse/index.html)
 - [Customer research, competition and validation](research/STOCKPULSE_CUSTOMER_RESEARCH.md)
 - [MVP specification](product/STOCKPULSE_MVP.md)
