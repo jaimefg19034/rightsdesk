@@ -1,4 +1,5 @@
 name: STOCKPULSE quality gate
+# Central automation execution engine is type-checked and regression-tested here.
 
 on:
   push:
@@ -8,6 +9,16 @@ on:
       - "prototype/stockpulse-react/**"
       - "scripts/check_stockpulse.py"
       - "scripts/test_stockpulse_logic.js"
+      - "scripts/test_automation_execution.mjs"
+      - "scripts/test_automation_action_registry.mjs"
+      - "scripts/test_security_definer_search_path.mjs"
+      - "scripts/test_plan_feature_entitlements.mjs"
+      - "scripts/test_command_center_summary.mjs"
+      - "scripts/test_member_permissions.mjs"
+      - "scripts/test_edge_function_deployment.mjs"
+      - "scripts/test_automation_task_dedupe.mjs"
+      - "docs/STOCKPULSE_SUPABASE_DEPLOYMENT.md"
+      - "README.md"
       - "supabase/**"
       - ".github/workflows/stockpulse-quality.yml"
   pull_request:
@@ -15,6 +26,21 @@ on:
       - "prototype/stockpulse/**"
       - "scripts/check_stockpulse.py"
       - "scripts/test_stockpulse_logic.js"
+      - "scripts/test_automation_execution.mjs"
+      - "scripts/test_automation_action_registry.mjs"
+      - "scripts/test_automation_execution_engine.mjs"
+      - "scripts/test_automation_reconciliation.mjs"
+      - "scripts/test_automation_entitlements.mjs"
+      - "scripts/test_automation_origin.mjs"
+      - "scripts/test_organization_seat_entitlements.mjs"
+      - "scripts/test_security_definer_search_path.mjs"
+      - "scripts/test_plan_feature_entitlements.mjs"
+      - "scripts/test_command_center_summary.mjs"
+      - "scripts/test_member_permissions.mjs"
+      - "scripts/test_edge_function_deployment.mjs"
+      - "scripts/test_automation_task_dedupe.mjs"
+      - "docs/STOCKPULSE_SUPABASE_DEPLOYMENT.md"
+      - "README.md"
       - "supabase/**"
       - ".github/workflows/stockpulse-quality.yml"
 
@@ -43,6 +69,34 @@ jobs:
         run: python scripts/check_stockpulse.py
       - name: Run connected business logic regression tests
         run: node scripts/test_stockpulse_logic.js
+      - name: Run service automation regression tests
+        run: node scripts/test_service_automation.mjs
+      - name: Run automation execution policy regression tests
+        run: node scripts/test_automation_execution.mjs
+      - name: Run central automation action registry regression tests
+        run: node scripts/test_automation_action_registry.mjs
+      - name: Run central automation execution engine regression tests
+        run: node scripts/test_automation_execution_engine.mjs
+      - name: Run automation execution reconciliation regression tests
+        run: node scripts/test_automation_reconciliation.mjs
+      - name: Run automation entitlement regression tests
+        run: node scripts/test_automation_entitlements.mjs
+      - name: Run automation origin policy regression tests
+        run: node scripts/test_automation_origin.mjs
+      - name: Run organization seat entitlement regression tests
+        run: node scripts/test_organization_seat_entitlements.mjs
+      - name: Run SECURITY DEFINER search_path hardening regression tests
+        run: node scripts/test_security_definer_search_path.mjs
+      - name: Run plan feature entitlement regression tests
+        run: node scripts/test_plan_feature_entitlements.mjs
+      - name: Run command center summary regression tests
+        run: node scripts/test_command_center_summary.mjs
+      - name: Run granular member permission regression tests
+        run: node scripts/test_member_permissions.mjs
+      - name: Verify Edge Function deployment contracts and migration runbook
+        run: node scripts/test_edge_function_deployment.mjs
+      - name: Run durable automation task deduplication tests
+        run: node scripts/test_automation_task_dedupe.mjs
       - name: Type-check Supabase Edge Functions
         run: deno check --no-lock supabase/functions/invite-member/index.ts supabase/functions/create-checkout-session/index.ts supabase/functions/create-portal-session/index.ts supabase/functions/send-supplier-email/index.ts supabase/functions/stripe-webhook/index.ts supabase/functions/run-automations/index.ts
 

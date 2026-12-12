@@ -29,7 +29,7 @@ Inventory is a required operational data foundation, not the commercial headline
 ## Product hierarchy
 
 ### Primary navigation
-- Centro de mando: exception queue, critical decisions, operational health and next actions.
+- Centro de mando: exception queue, critical decisions, operational health and next actions. Group overdue purchase-order lines by order reference and link each decision directly to the filtered purchasing workflow; never count a multi-line order as several separate business decisions.
 - Automatizaciones: rule status, scan history, approval queue, task outcomes and drafts.
 - Plan de compra / Centro de compras: recommendations through approved purchase orders and receipts.
 - Proveedores: observed delivery performance, declared metrics, contact details and open issues.

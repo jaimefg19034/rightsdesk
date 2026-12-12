@@ -28,7 +28,16 @@ Purchasing recommendations and purchase-order/receipt workflows with human revie
 
 The demand baseline is transparent and is not a validated machine-learning forecast. The local prototype stores its data in this browser.
 
-A Supabase multi-tenant foundation and cloud automation functions exist in the repository, but no live Supabase project has been provisioned and the migrations/functions/secrets are not deployed. Stripe, Resend and external integrations are not configured. Do not treat cloud persistence, email, billing or integrations as active until those services are configured and tested.
+A Supabase project is provisioned and active (PostgreSQL 17.12, region eu-west-1). The connected development database has 21 migrations applied, 27 public tables protected by RLS, granular member permissions and a command-centre RPC. The permission trigger allows operators with receiving rights to complete approved purchase-order receipts without granting broader order-edit access. The database is intentionally empty of customer organizations and operational data. The Edge Functions are present in the repository but are not deployed; provider secrets are not configured, and Stripe, Resend and external integrations are not active. Cloud schema readiness does not mean the browser app is fully synchronized: cloud snapshots remain explicit versioned workspace snapshots. See [the current Supabase deployment runbook](docs/STOCKPULSE_SUPABASE_DEPLOYMENT.md) before deploying or using real data.
+
+## Current engineering status
+
+- Database: provisioned, healthy and migrated; no customer records have been added.
+- Access control: tenant RLS, role ceilings, individual permission overrides and owner/admin permission audit are installed. Rollback-only SQL smoke tests have passed for core isolation and deny cases.
+- CI: React build, static quality, Deno type-check and regression suites are enforced in GitHub Actions.
+- Edge Functions: source and deployment contracts are in the repository; none are deployed to Supabase yet.
+- Billing/email: Stripe and Resend are not configured; no real payments or emails have been sent.
+- Production readiness: incomplete. The full Auth-user role matrix, concurrent quota/invitation/execution tests, provider sandbox tests, final frontend origin and deployment checks remain open.
 
 ## Product thesis
 

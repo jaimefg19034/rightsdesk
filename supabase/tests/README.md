@@ -25,7 +25,8 @@ Create one warehouse, supplier, product, purchase order and automation task in e
 | A operator | Call apply_stock_movement() in Organization A | Allow; balance and ledger update atomically |
 | A operator | Insert movement referencing Organization B product | Deny |
 | A operator | Insert receipt row directly | Deny (must use RPC) |
-| A operator | Call receive_purchase_order_line() for an approved Organization A line | Allow; only accepted units enter stock |
+| A operator with `purchasing.receive` and `inventory.manage` | Call receive_purchase_order_line() for an approved Organization A line | Allow; only accepted units enter stock atomically |
+| A operator without `purchasing.manage`, but with `purchasing.receive` and `inventory.manage` | Complete receipt of an approved Organization A order | Allow; receipt-driven order-status transition uses receiving permission, while stock posting uses inventory permission |\n| A operator with `purchasing.receive` but without `inventory.manage` | Call the full receive_purchase_order_line() RPC for a receipt with accepted units | Deny at apply_stock_movement(); no receipt or stock change may persist |
 | A operator | Insert receipt referencing Organization B purchase line | Deny |
 | A member | Read Organization A activity events | Allow |
 | A member | Update/delete activity event | Deny |
@@ -33,7 +34,10 @@ Create one warehouse, supplier, product, purchase order and automation task in e
 
 ## Integrity assertions
 
+- An operator with `purchasing.receive` but without `purchasing.manage` can pass the receipt-driven purchase-order status transition. The complete receive RPC also posts accepted units through `apply_stock_movement()`, which separately requires `inventory.manage`; therefore full receipt requires both permissions under the current design.
 - A purchase order must not increase on-hand stock.
+- Concurrent receipts against the same purchase-order line must serialize, never exceed the ordered quantity, and never post accepted stock twice.
+- Concurrent receipts against different lines of the same purchase order must leave the aggregate order status consistent with all committed accepted quantities; test order-row locking and status recomputation.
 - A purchase order cannot be received before manager approval.
 - Only accepted receipt quantity increases on-hand stock, atomically with the receipt and movement ledger.
 - Direct client writes to inventory_balances, stock_movements and purchase_order_receipts are denied.
@@ -130,3 +134,35 @@ These are required acceptance tests; they are not a claim that the live Supabase
 - Dashboard KPIs count active projects, unfinished tasks, overdue invoices with unpaid balances and receivables after confirmed collections only.
 - Pending treasury collections do not reduce receivables or count as settled cash; overdue task and invoice actions appear before later-due items.
 - Dashboard actions link to the service module; no background reminder, authenticated assignment or server-side permission is implied.
+
+
+## Current connected development-project verification — 8 December 2026
+
+The Supabase project `jwadsnhuoiqrrmesmsth` is active on PostgreSQL 17.12 and has the 21 migrations listed in `docs/STOCKPULSE_SUPABASE_DEPLOYMENT.md`. The current database has 27 public tables with RLS enabled. It contains no customer organizations, Auth users or operational records; only four plan-limit seed rows remain.
+
+The following smoke tests have been executed against the connected database using synthetic users and fixtures inside transactions that were rolled back:
+
+- A viewer can read a product in their own organization but cannot see a product in a second organization.
+- A viewer cannot write inventory.
+- An operator with `inventory.manage` revoked cannot update products and cannot call `apply_stock_movement`.
+- A viewer cannot read the permission audit ledger.
+- An admin cannot grant a viewer a permission above the viewer role ceiling.
+- The permission audit reader returns actor/target information for owner/admin access.
+
+These are targeted SQL smoke tests, not the full acceptance matrix above. The complete matrix with real Supabase Auth sessions, all five roles, two organizations, invitation lifecycle, purchase approvals/receipts, billing webhooks, concurrent quota reservations and external-provider sandbox calls remains outstanding. Do not onboard real customer data until that matrix is completed and reviewed.
+
+The Supabase linter currently reports zero critical issues and zero unindexed foreign-key findings. It retains 19 warnings for SECURITY DEFINER RPCs executable by authenticated users; all 26 SECURITY DEFINER functions have hardened search_path settings and none are executable by anon. The 19 authenticated RPCs have internal authorization checks, while seven functions remain service-role/trigger-only. Review each authenticated RPC individually before production.
+
+
+## Executable pgTAP security baseline
+
+The repository includes `supabase/tests/security_baseline.sql`. After starting a **local** Supabase stack and applying the migrations locally, run:
+
+```bash
+supabase start
+supabase test db
+```
+
+This pgTAP suite checks the current 26-function SECURITY DEFINER inventory, pinned search paths, no anon execution, caller-identity checks for authenticated RPCs, RLS on all 27 public tables, explicit authenticated grants on 21 application tables, no direct browser access to the six internal control-plane tables, and the purchase-receipt RPC boundary (authenticated RPC execution, no anon execution, and no direct receipt-table writes). It is a regression baseline for this schema version; update the expected counts when a reviewed migration intentionally changes the inventory.
+
+Supabase CLI v3 runs database commands against the local stack by default. Do not append `--remote` when running this local test suite against the connected development database; remote testing requires a separate deliberate review and hosted-mutation confirmation.
