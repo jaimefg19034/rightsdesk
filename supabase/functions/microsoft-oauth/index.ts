@@ -31,14 +31,13 @@ function config() {
   if(redirect.protocol!=="https:")throw new Error("Microsoft OAuth redirect URI must use HTTPS.");
   return {clientId,clientSecret,tenant,redirectUri,authorize:"https://login.microsoftonline.com/"+tenant+"/oauth2/v2.0/authorize",token:"https://login.microsoftonline.com/"+tenant+"/oauth2/v2.0/token"};
 }
-function validShareUrl(raw:string) {
-  const u=new URL(raw);
-  const host=u.hostname.toLowerCase();
-  if(u.protocol!=="https:"||u.username||u.password||!(host==="1drv.ms"||host==="onedrive.live.com"||host==="sharepoint.com"||host.endsWith(".sharepoint.com")))
-    throw new Error("Pega un enlace HTTPS compartido de OneDrive o SharePoint.");
-  return u.toString();
+function validDrivePath(raw:string) {
+  const path=txt(raw).replace(/^\\/+|\\/+$/g,"");
+  if(!path||path.split("/").some(part=>!part||part==="."||part===".."||/[?#%\\\\]/.test(part))||! /\\.(xlsx|xlsm)$/i.test(path))
+    throw new Error("Introduce la ruta de un libro .xlsx o .xlsm dentro del OneDrive del usuario conectado, por ejemplo STOCKPULSE/Inventario.xlsx.");
+  return path;
 }
-function shareId(url:string) { return "u!"+b64url(enc.encode(url)); }
+function graphPath(path:string) { return path.split("/").map(encodeURIComponent).join("/"); }
 async function graphJson(url:string,token:string) {
   const r=await fetch(url,{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(20000)});
   const body=await r.json().catch(()=>({}));
@@ -50,7 +49,7 @@ async function upsertConnection(db:any,orgId:string,userId:string,tokenData:any,
   if(keyBytes.length!==32)throw new Error("INTEGRATION_ENCRYPTION_KEY must be configured before connecting OneDrive.");
   const secret={provider:"microsoft_onedrive",access_token:tokenData.access_token,refresh_token:tokenData.refresh_token,expires_at:Date.now()+Number(tokenData.expires_in||3600)*1000,drive_item_id:item.id,drive_id:item.parentReference?.driveId||"",file_name:item.name,share_url:meta.share_url,worksheet_name:meta.worksheet_name,range:meta.range};
   const ciphertext=await encrypt(secret),displayName=txt(item.name)||"Excel Online";
-  const {data:row,error}=await db.from("integration_connections").upsert({organization_id:orgId,provider:"microsoft_onedrive",display_name:displayName,status:"pending",granted_scopes:["offline_access","User.Read","Files.Read.All"],last_error:null,updated_at:new Date().toISOString()},{onConflict:"organization_id,provider,display_name"}).select("id,provider,display_name,status,last_synced_at,updated_at").single();
+  const {data:row,error}=await db.from("integration_connections").upsert({organization_id:orgId,provider:"microsoft_onedrive",display_name:displayName,status:"pending",granted_scopes:["offline_access","User.Read","Files.Read"],last_error:null,updated_at:new Date().toISOString()},{onConflict:"organization_id,provider,display_name"}).select("id,provider,display_name,status,last_synced_at,updated_at").single();
   if(error)throw error;
   const {error:secretError}=await db.from("integration_credentials").upsert({organization_id:orgId,connection_id:row.id,secret_ciphertext:ciphertext,key_version:1,updated_at:new Date().toISOString()},{onConflict:"organization_id,connection_id"});
   if(secretError){await db.from("integration_connections").update({status:"error",last_error:"No se pudieron guardar las credenciales cifradas."}).eq("organization_id",orgId).eq("id",row.id);throw secretError;}
@@ -70,13 +69,13 @@ async function start(req:Request) {
   const db=createClient(url,service);
   const {data:member,error}=await db.from("organization_members").select("role").eq("organization_id",orgId).eq("user_id",user.id).maybeSingle();
   if(error)throw error;if(!member||!["owner","admin"].includes(member.role))throw new Error("Only an owner or admin can connect Microsoft 365.");
-  const shareUrl=validShareUrl(txt(body.share_url)),worksheet=txt(body.worksheet_name)||"",range=txt(body.range)||"A1:Z2001";
+  const filePath=validDrivePath(txt(body.file_path)),worksheet=txt(body.worksheet_name)||"",range=txt(body.range)||"A1:Z2001";
   if(!/^[A-Za-z0-9_ !:$.'-]{1,120}$/.test(range))throw new Error("Excel range contains unsupported characters.");
   const cfg=config(),state=b64url(crypto.getRandomValues(new Uint8Array(32))),stateHash=await sha256(state);
-  const {error:stateError}=await db.from("integration_oauth_states").insert({state_hash:stateHash,organization_id:orgId,user_id:user.id,provider:"microsoft_onedrive",metadata:{share_url:shareUrl,worksheet_name:worksheet,range},expires_at:new Date(Date.now()+10*60*1000).toISOString()});
+  const {error:stateError}=await db.from("integration_oauth_states").insert({state_hash:stateHash,organization_id:orgId,user_id:user.id,provider:"microsoft_onedrive",metadata:{file_path:filePath,worksheet_name:worksheet,range},expires_at:new Date(Date.now()+10*60*1000).toISOString()});
   if(stateError)throw stateError;
   const authorize=new URL(cfg.authorize);
-  authorize.search=new URLSearchParams({client_id:cfg.clientId,response_type:"code",response_mode:"query",redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read.All",state,prompt:"select_account"}).toString();
+  authorize.search=new URLSearchParams({client_id:cfg.clientId,response_type:"code",response_mode:"query",redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read",state,prompt:"select_account"}).toString();
   return json({ok:true,authorization_url:authorize.toString()});
 }
 async function callback(req:Request) {
@@ -94,8 +93,8 @@ async function callback(req:Request) {
     const cfg=config(),tokenResponse=await fetch(cfg.token,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:cfg.clientId,client_secret:cfg.clientSecret,grant_type:"authorization_code",code,redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read.All"}),redirect:"error",signal:AbortSignal.timeout(20000)});
     const tokenData=await tokenResponse.json();
     if(!tokenResponse.ok||!tokenData.access_token||!tokenData.refresh_token)throw new Error("Microsoft no devolvió los tokens necesarios. Comprueba los permisos offline_access y el registro de la aplicación.");
-    const meta=stateRow.metadata||{},encoded=shareId(String(meta.share_url||""));
-    const item=await graphJson("https://graph.microsoft.com/v1.0/shares/"+encoded+"/driveItem?$select=id,name,parentReference,file,webUrl",tokenData.access_token);
+    const meta=stateRow.metadata||{},filePath=validDrivePath(String(meta.file_path||""));
+    const item=await graphJson("https://graph.microsoft.com/v1.0/me/drive/root:/"+graphPath(filePath)+":?$select=id,name,parentReference,file,webUrl",tokenData.access_token);
     if(!item.id||!String(item.name||"").match(/\.(xlsx|xlsm)$/i))throw new Error("El enlace debe apuntar a un libro Excel .xlsx o .xlsm.");
     const connection=await upsertConnection(db,stateRow.organization_id,stateRow.user_id,tokenData,meta,item);
     return appRedirect("connected","OneDrive conectado: "+connection.display_name);
