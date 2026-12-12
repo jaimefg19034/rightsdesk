@@ -71,11 +71,11 @@ async function start(req:Request) {
   if(error)throw error;if(!member||!["owner","admin"].includes(member.role))throw new Error("Only an owner or admin can connect Microsoft 365.");
   const filePath=validDrivePath(txt(body.file_path)),worksheet=txt(body.worksheet_name)||"",range=txt(body.range)||"A1:Z2001";
   if(!/^[A-Za-z0-9_ !:$.'-]{1,120}$/.test(range))throw new Error("Excel range contains unsupported characters.");
-  const cfg=config(),state=b64url(crypto.getRandomValues(new Uint8Array(32))),stateHash=await sha256(state);
-  const {error:stateError}=await db.from("integration_oauth_states").insert({state_hash:stateHash,organization_id:orgId,user_id:user.id,provider:"microsoft_onedrive",metadata:{file_path:filePath,worksheet_name:worksheet,range},expires_at:new Date(Date.now()+10*60*1000).toISOString()});
+  const cfg=config(),state=b64url(crypto.getRandomValues(new Uint8Array(32))),stateHash=await sha256(state),codeVerifier=b64url(crypto.getRandomValues(new Uint8Array(48))),codeChallenge=b64url(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(codeVerifier))));
+  const {error:stateError}=await db.from("integration_oauth_states").insert({state_hash:stateHash,organization_id:orgId,user_id:user.id,provider:"microsoft_onedrive",metadata:{file_path:filePath,worksheet_name:worksheet,range,code_verifier:codeVerifier},expires_at:new Date(Date.now()+10*60*1000).toISOString()});
   if(stateError)throw stateError;
   const authorize=new URL(cfg.authorize);
-  authorize.search=new URLSearchParams({client_id:cfg.clientId,response_type:"code",response_mode:"query",redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read",state,prompt:"select_account"}).toString();
+  authorize.search=new URLSearchParams({client_id:cfg.clientId,response_type:"code",response_mode:"query",redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read",state,code_challenge:codeChallenge,code_challenge_method:"S256",prompt:"select_account"}).toString();
   return json({ok:true,authorization_url:authorize.toString()});
 }
 async function callback(req:Request) {
@@ -90,7 +90,7 @@ async function callback(req:Request) {
   try {
     const {data:member,error:memberError}=await db.from("organization_members").select("role").eq("organization_id",stateRow.organization_id).eq("user_id",stateRow.user_id).maybeSingle();
     if(memberError||!member||!["owner","admin"].includes(member.role))throw new Error("El usuario ya no tiene permisos de administrador en esta organización.");
-    const cfg=config(),tokenResponse=await fetch(cfg.token,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:cfg.clientId,client_secret:cfg.clientSecret,grant_type:"authorization_code",code,redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read"}),redirect:"error",signal:AbortSignal.timeout(20000)});
+    const cfg=config(),tokenResponse=await fetch(cfg.token,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:cfg.clientId,client_secret:cfg.clientSecret,grant_type:"authorization_code",code,redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read",code_verifier:String((stateRow.metadata||{}).code_verifier||"")}),redirect:"error",signal:AbortSignal.timeout(20000)});
     const tokenData=await tokenResponse.json();
     if(!tokenResponse.ok||!tokenData.access_token||!tokenData.refresh_token)throw new Error("Microsoft no devolvió los tokens necesarios. Comprueba los permisos offline_access y el registro de la aplicación.");
     const meta=stateRow.metadata||{},filePath=validDrivePath(String(meta.file_path||""));
