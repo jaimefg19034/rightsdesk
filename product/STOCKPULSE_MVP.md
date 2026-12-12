@@ -324,3 +324,8 @@ Project-level direct costs now show their total and a settlement breakdown: paid
 ## Historial de estados de proyectos — 10 de diciembre de 2026
 
 Cada cambio de estado de un proyecto registra en el historial local el estado anterior y el nuevo, junto con el cliente y el momento del cambio. Se conserva además el evento general de edición del proyecto. Este historial es local al navegador y no debe presentarse como una auditoría inmutable ni multiusuario.
+
+
+## Project lifecycle cockpit — 12 December 2026
+
+The project list now combines delivery and financial tail indicators in the same project row: unfinished and overdue tasks, open receivables after confirmed collections, pending collection reservations, pending direct costs and costs whose payment status is unknown. A completed/cancelled project with unfinished tasks is explicitly flagged rather than appearing fully closed based only on its status. Tasks in a closed project cannot be reopened or moved back into active work until the project is reactivated; operators may still complete residual tasks and edit their details without changing status. Voided invoices and unrelated project records are excluded. This remains a browser-local operational view, not a statutory accounting report or immutable multi-user audit log. Deterministic regression tests cover project isolation and lifecycle transitions; browser QA remains outstanding.
