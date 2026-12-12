@@ -79,6 +79,15 @@ missing_cloud = [item for item in required_cloud if item not in cloud_source]
 if missing_cloud:
     raise SystemExit("Missing cloud automation safeguards: " + ", ".join(missing_cloud))
 
+email_function = ROOT / "supabase" / "functions" / "send-supplier-email" / "index.ts"
+if not email_function.exists():
+    raise SystemExit("Missing approved supplier email function")
+email_source = email_function.read_text(encoding="utf-8")
+required_email = ["status!==\\"approved\\"", 'status:"in_progress"', 'status:"completed"', '"Idempotency-Key":"stockpulse-task-"+taskId', "email_sent_at", "tracking_warning", "eventError", "Only an approved late-delivery follow-up task can send an email"]
+missing_email = [item for item in required_email if item not in email_source]
+if missing_email:
+    raise SystemExit("Missing supplier email delivery safeguards: " + ", ".join(missing_email))
+
 cloud_ui = (ROOT / "prototype" / "stockpulse" / "saas.js").read_text(encoding="utf-8")
 required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube primero el espacio de trabajo", "result.scanned", "window.stockpulseSaasIsReady", "window.stockpulseSaasRunAutomations"]
 missing_cloud_ui = [item for item in required_cloud_ui if item not in cloud_ui]
