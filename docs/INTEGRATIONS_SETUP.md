@@ -1,6 +1,6 @@
 # STOCKPULSE integrations — deployment and operating guide
 
-This guide covers the first two server-side connectors: WooCommerce (read-only catalog, stock and order import) and Slack (operational notifications). The UI is not evidence that a connector is live: the database migration, Edge Functions, encryption secret and a real test must all succeed.
+This guide covers four server-side connectors: WooCommerce (read-only catalog, stock and order import), Shopify (read-only product variant and stock import), Slack (operational notifications) and Microsoft Teams (workflow webhook notifications). The UI is not evidence that a connector is live: the database migration, Edge Functions, encryption secret and a real test must all succeed.
 
 ## Security model
 
@@ -8,10 +8,10 @@ This guide covers the first two server-side connectors: WooCommerce (read-only c
 - The browser never receives stored credentials. `integration_credentials` has RLS enabled, no grants to `anon` or `authenticated`, and is accessed by trusted Edge Functions using the server key.
 - Each credential document is encrypted with AES-256-GCM using `INTEGRATION_ENCRYPTION_KEY`. The key is never stored in Git or in a browser.
 - WooCommerce keys must be created with **Read** permission. STOCKPULSE calls only GET endpoints; it does not create, edit or cancel store orders.
-- Slack sends a test message only after the user presses **Enviar prueba**. The automation engine sends an alert only when it creates new cloud tasks.
+- Slack and Microsoft Teams send a test message only after the user presses **Enviar prueba**. The automation engine currently sends automated exception notifications to Slack; Teams is available for explicit test notifications, not yet wired to the cloud automation engine.
 - Store sync updates the versioned STOCKPULSE cloud snapshot. It does not silently overwrite the current browser workspace; users must explicitly download the new snapshot.
 - Snapshot writes use optimistic version checking. A concurrent edit aborts the sync rather than overwriting newer data.
-- The connector currently imports up to 500 products and 500 orders per sync. Larger stores stop with an explicit limit error rather than silently importing a partial page set.
+- WooCommerce imports up to 500 products and 500 orders per sync. Shopify currently imports the first page (up to 250 products / variants) and does not import historical orders or sales. Larger Shopify catalog pagination is still pending.
 
 ## Deployment prerequisites
 
@@ -73,3 +73,22 @@ If a SKU is absent, STOCKPULSE assigns a stable `WC-<product id>` fallback. New 
 - Slack test message arrives in the selected channel.
 - A cloud automation run with a connected Slack channel sends one alert for newly created tasks; duplicate runs do not send a second alert.
 - Disconnect deletes encrypted credentials and disables further sync.
+
+
+## Shopify and Microsoft Teams
+
+### Shopify
+1. Create a Shopify custom app in the store admin.
+2. Grant only the required read scopes: `read_products` and `read_inventory`.
+3. Install the app and copy its Admin API access token.
+4. In STOCKPULSE → Integraciones, enter the `*.myshopify.com` domain and token.
+5. The connection check calls the Shopify Admin API shop endpoint. Sync imports product variants, SKU, price and available stock into the cloud snapshot. Current limitation: first 250 products only; order/sales import and cursor pagination are not implemented.
+
+### Microsoft Teams
+1. Create an incoming webhook using Teams Workflows for the target channel.
+2. Paste the generated HTTPS webhook URL in STOCKPULSE → Integraciones.
+3. Use **Enviar prueba** from the connection list.
+4. Teams webhook notifications are not yet dispatched by the cloud automation engine; only the explicit test message is implemented.
+
+### Still not implemented
+Google Sheets and Excel/OneDrive require a complete Google/Microsoft OAuth consent flow, token refresh, tenant/user consent and provider app registration. Xero and QuickBooks require OAuth, tenant/company selection and explicit accounting scopes. Do not paste access tokens or client secrets into support chat. These connectors must not be described as available until the full OAuth lifecycle and sync paths are implemented and tested.
