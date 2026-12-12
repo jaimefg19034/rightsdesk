@@ -1,0 +1,37 @@
+name: STOCKPULSE integration sync
+
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stockpulse-integration-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate required secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTOMATION_CRON_SECRET: ${{ secrets.AUTOMATION_CRON_SECRET }}
+        run: |
+          test -n "$SUPABASE_URL" || (echo "Missing SUPABASE_URL Actions secret" && exit 1)
+          test -n "$AUTOMATION_CRON_SECRET" || (echo "Missing AUTOMATION_CRON_SECRET Actions secret" && exit 1)
+      - name: Synchronize connected providers
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTOMATION_CRON_SECRET: ${{ secrets.AUTOMATION_CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --max-time 540 \
+            -X POST "$SUPABASE_URL/functions/v1/integration-hub" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: $AUTOMATION_CRON_SECRET" \
+            -d '{"action":"scheduled_sync"}'
