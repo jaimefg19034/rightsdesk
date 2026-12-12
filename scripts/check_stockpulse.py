@@ -74,7 +74,7 @@ automation_function = ROOT / "supabase" / "functions" / "run-automations" / "ind
 if not automation_function.exists():
     raise SystemExit("Missing cloud automation function")
 cloud_source = automation_function.read_text(encoding="utf-8")
-required_cloud = ["dataQuality", "data_quality", "dedupeSince", "complete_product_data", "n(supplier?.lead)", 'req.method==="OPTIONS"', "staleRunning", "15*60*1000", 'req.headers.get("x-cron-secret")']
+required_cloud = ["dataQuality", "data_quality", "dedupeSince", "complete_product_data", "n(supplier?.lead)", 'req.method==="OPTIONS"', "staleRunning", "15*60*1000", 'req.headers.get("x-cron-secret")', "replenishmentReviewDays", "excessCoverageDays", "supplierReliabilityThreshold", "supplierMinOrders", "supplierLateRatioThreshold", "lateGraceDays", "notifySlackForNewTasks"]
 missing_cloud = [item for item in required_cloud if item not in cloud_source]
 if missing_cloud:
     raise SystemExit("Missing cloud automation safeguards: " + ", ".join(missing_cloud))
@@ -114,6 +114,10 @@ cloud_ui = (ROOT / "prototype" / "stockpulse" / "saas.js").read_text(encoding="u
 required_cloud_ui = ["data?.ok!==true", "no cloud workspace snapshot", "Sube primero el espacio de trabajo", "result.scanned", "window.stockpulseSaasIsReady", "window.stockpulseSaasRunAutomations"]
 required_task_approval = ['select("id").maybeSingle()', "La tarea ya no está pendiente", "automation_task_approved", "automation_task_dismissed"]
 required_integrations_ui = ["integrationAction", "connectWooCommerce", "connectSlack", "syncWooCommerce", "testSlack", "refreshIntegrations", "saasWooConnectForm", "saasSlackConnectForm", "data-integration-sync", "data-integration-test"]
+required_rule_config = ["data-auto-config", "supplierReliabilityThreshold", "supplierMinOrders", "excessCoverageDays", "replenishmentReviewDays", "lateGraceDays"]
+for marker in required_rule_config:
+    if marker not in source:
+        raise SystemExit("Missing configurable automation rule marker: " + marker)
 for marker in required_integrations_ui:
     if marker not in cloud_ui and marker not in source:
         raise SystemExit("Missing integration UI marker: " + marker)
