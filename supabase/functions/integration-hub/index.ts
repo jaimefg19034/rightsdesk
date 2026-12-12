@@ -176,7 +176,7 @@ async function shopifyConnect(input: any, db: any, orgId: string) {
     { shop_domain: domain, access_token: token }, ["read_products", "read_inventory"]);
   return { connection, shop: name };
 }
-async function shopifySync(db: any, orgId: string, userId: string, connectionId: string) {
+async function shopifySync(db: any, orgId: string, userId: string | null, connectionId: string) {
   const { row, secret } = await loadCredential(db, orgId, connectionId);
   if (row.provider !== "shopify" || row.status !== "connected") throw new Error("La conexión seleccionada no es Shopify activa.");
   const domain = validShopifyDomain(secret.shop_domain);
@@ -266,7 +266,7 @@ async function googleSheetsConnect(input: any, db: any, orgId: string) {
     { spreadsheet_id: spreadsheetId, service_account: serviceAccount, range: text(input.range) || "A:Z" }, ["spreadsheets.readonly"]);
   return { connection, spreadsheet: text(sheet.properties?.title) };
 }
-async function googleSheetsSync(db: any, orgId: string, userId: string, connectionId: string) {
+async function googleSheetsSync(db: any, orgId: string, userId: string | null, connectionId: string) {
   const { row, secret } = await loadCredential(db, orgId, connectionId);
   if (row.provider !== "google_sheets" || row.status !== "connected") throw new Error("La conexión seleccionada no es Google Sheets activa.");
   const token = await googleAccessToken(secret.service_account);
@@ -334,7 +334,7 @@ async function teamsTest(db: any, orgId: string, connectionId: string) {
   return { message: "Mensaje de prueba enviado a Microsoft Teams." };
 }
 
-async function wooSync(db: any, orgId: string, userId: string, connectionId: string) {
+async function wooSync(db: any, orgId: string, userId: string | null, connectionId: string) {
   const { row, secret } = await loadCredential(db, orgId, connectionId);
   if (row.provider !== "woocommerce" || row.status !== "connected") throw new Error("La conexión seleccionada no es una tienda WooCommerce activa.");
   const url = validStoreUrl(secret.store_url);
@@ -417,6 +417,29 @@ async function wooSync(db: any, orgId: string, userId: string, connectionId: str
   if (eventError) console.error("Integration audit event failed", eventError);
   return { products: productCount, sales_lines: importedSales.length, stock_values_updated: stockCount, snapshot_version: nextVersion };
 }
+
+async function scheduledIntegrationSync(db: any) {
+  const { data: connections, error } = await db.from("integration_connections")
+    .select("id,organization_id,provider,display_name").eq("status","connected")
+    .in("provider",["woocommerce","shopify","google_sheets"]).order("created_at",{ascending:true});
+  if (error) throw error;
+  const results:any[]=[];
+  for (const connection of connections || []) {
+    try {
+      let result:any;
+      if (connection.provider === "woocommerce") result = await wooSync(db,connection.organization_id,null,connection.id);
+      else if (connection.provider === "shopify") result = await shopifySync(db,connection.organization_id,null,connection.id);
+      else if (connection.provider === "google_sheets") result = await googleSheetsSync(db,connection.organization_id,null,connection.id);
+      results.push({connection_id:connection.id,provider:connection.provider,status:"synced",result});
+    } catch (error) {
+      const message=safeError(error);
+      await db.from("integration_connections").update({last_error:message,updated_at:new Date().toISOString()}).eq("organization_id",connection.organization_id).eq("id",connection.id);
+      results.push({connection_id:connection.id,provider:connection.provider,status:"failed",message});
+    }
+  }
+  return {processed:results.length,synced:results.filter(x=>x.status==="synced").length,failed:results.filter(x=>x.status==="failed").length,results};
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -424,6 +447,11 @@ Deno.serve(async (req: Request) => {
   try {
     const url = Deno.env.get("SUPABASE_URL"), anon = Deno.env.get("SUPABASE_ANON_KEY"), service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !anon || !service) throw new Error("Supabase server credentials are not configured.");
+    const cronSecret = Deno.env.get("AUTOMATION_CRON_SECRET");
+    if (cronSecret && req.headers.get("x-cron-secret") === cronSecret) {
+      db = createClient(url, service);
+      return json({ ok: true, scheduled: true, ...(await scheduledIntegrationSync(db)) });
+    }
     const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
     if (!token) throw new Error("Authentication required");
     const auth = createClient(url, anon, { global: { headers: { Authorization: "Bearer " + token } } });
