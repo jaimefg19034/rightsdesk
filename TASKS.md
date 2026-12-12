@@ -582,3 +582,13 @@
 - [x] Add a deterministic source-level regression assertion for the transition event contract.
 - [ ] Browser QA: change a project through proposal, in progress, paused, completed and reopened states; verify history ordering and that linked tasks/invoices/costs retain their IDs and display context.
 - Activity history remains browser-local and is not an immutable multi-user audit trail.
+
+
+## Project lifecycle and financial tail — 12 December 2026
+- [x] Add one deterministic project-level snapshot combining unfinished/blocked/overdue tasks, open and overdue service receivables, confirmed vs pending collections, pending costs and legacy costs without payment status.
+- [x] Surface that cross-module snapshot directly in each project row, so project health is not inferred from task completion percentage alone.
+- [x] Flag projects marked completed/cancelled that still contain unfinished tasks.
+- [x] Prevent reopening or restarting a task while its project is completed/cancelled; allow operators to finish residual tasks and edit task details without changing the state. Reactivating the project restores normal task transitions.
+- [x] Add deterministic regression coverage for project isolation, voided/settled invoices, confirmed and pending collections, legacy cost states, overdue work and closed-project task transitions.
+- [ ] Browser QA: verify the project row at desktop/mobile widths, close a project with residual tasks, finish the residual work, reactivate a project and reopen a task; verify the financial tail updates after collection/cost changes.
+- The snapshot is a local operational summary, not an immutable multi-user audit record or accounting statement.
