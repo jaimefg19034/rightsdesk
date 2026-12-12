@@ -47,3 +47,8 @@ This repository workflow invokes the cloud runner every day at **06:00 UTC** and
 ## Current scope
 
 The scheduled runner detects replenishment risk, overdue purchase orders, declared supplier risk, excess stock and incomplete product data. It creates reviewable tasks. It does **not** create or send purchase orders, send supplier emails without approval, or guarantee external integrations. Those actions need their own connected providers, permissions, idempotency and end-to-end tests.
+
+
+## Hourly external integration sync
+
+A separate workflow, `.github/workflows/stockpulse-integration-sync.yml`, runs hourly at minute 15 and can be dispatched manually. It synchronizes connected WooCommerce, Shopify and Google Sheets sources before the daily operational scan, when the two schedules align. It uses the same `SUPABASE_URL` and `AUTOMATION_CRON_SECRET` repository secrets. The integration-hub Edge Function is deployed with gateway JWT verification disabled solely to accept this scheduled request; all normal app requests still require a valid Supabase user JWT and organization membership, while scheduled requests must present the matching cron secret.
