@@ -592,3 +592,18 @@
 - [x] Add deterministic regression coverage for project isolation, voided/settled invoices, confirmed and pending collections, legacy cost states, overdue work and closed-project task transitions.
 - [ ] Browser QA: verify the project row at desktop/mobile widths, close a project with residual tasks, finish the residual work, reactivate a project and reopen a task; verify the financial tail updates after collection/cost changes.
 - The snapshot is a local operational summary, not an immutable multi-user audit record or accounting statement.
+
+
+## Automation engine — custom rules and execution safety — 12 December 2026
+- [x] Add a no-code local rule builder for stock thresholds, overdue purchase deliveries, supplier reliability, overdue service tasks and overdue service invoices.
+- [x] Allow compatible human-reviewed actions: create a review task, propose a purchase order (manual confirmation required), or prepare a supplier follow-up draft (never sent automatically).
+- [x] Persist custom rules in the local workspace; support enable/disable and deletion without deleting execution history.
+- [x] Fix deduplication so open, in-progress and drafted signals remain unique indefinitely; completed/dismissed signals retain a seven-day cooldown.
+- [x] Refresh the evidence and recommendation on an existing open signal instead of creating duplicates; flag a supplier draft for review if its underlying order data changes.
+- [x] Validate calendar dates strictly before creating date-driven signals.
+- [x] Bind purchase-order approval to the exact automation task and SKU; cancelling the modal no longer leaves a stale global task pointer that could complete a different task later.
+- [x] Prevent duplicate follow-up drafts, verify that the source order still has outstanding units, and allow the operator to edit recipient, subject and message before saving the draft.
+- [x] Add regression coverage for deduplication/cooldown, invalid dates, custom-rule triggers, exact approval binding, and draft review safeguards.
+- [ ] Browser QA: create, pause, resume and delete custom rules; exercise every trigger against representative workspace data; verify modal cancellation, exact order linkage, stale-draft warning, keyboard operation and mobile layout.
+- [ ] Implement authenticated server-side scheduling, tenant isolation, durable run logs, retry/backoff and external connector execution before describing these as cloud or always-on automations.
+- The current builder and rule execution remain browser-local and run only when an operator clicks «Analizar operaciones». No automatic email, purchase dispatch, webhook or background schedule is active.
