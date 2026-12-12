@@ -439,12 +439,12 @@ Deno.serve(async (req: Request) => {
       .select("role").eq("organization_id", orgId).eq("user_id", user.id).maybeSingle();
     if (memberError) throw memberError;
     if (!member) throw new Error("You are not a member of this organization.");
-    memberAuthorized = true;
     const adminOnly = ["connect_woocommerce", "connect_slack", "connect_shopify", "connect_teams", "connect_google_sheets", "disconnect", "test_slack", "test_teams"];
     if (adminOnly.includes(action) && !["owner", "admin"].includes(member.role))
       throw new Error("Only an owner or admin can configure integrations.");
     if (!["owner", "admin", "manager", "operator"].includes(member.role))
       throw new Error("Insufficient organization permissions.");
+    memberAuthorized = true;
     if (action === "connect_woocommerce") return json({ ok: true, ...(await wooConnect(input, db, orgId)) });
     if (action === "connect_slack") return json({ ok: true, ...(await slackConnect(input, db, orgId)) });
     if (action === "connect_shopify") return json({ ok: true, ...(await shopifyConnect(input, db, orgId)) });
