@@ -39,6 +39,33 @@ async function notifySlackForNewTasks(db:any,orgId:string,runId:string,tasks:any
  }
 }
 
+
+async function notifyTeamsForNewTasks(db:any,orgId:string,runId:string,tasks:any[],created:number){
+ if(created<=0)return {status:"not_needed"};
+ try{
+  const {data:connections,error}=await db.from("integration_connections").select("id,display_name").eq("organization_id",orgId).eq("provider","microsoft_teams").eq("status","connected").limit(1);
+  if(error)throw error;
+  const connection=connections?.[0];if(!connection)return {status:"not_connected"};
+  const {data:stored,error:secretError}=await db.from("integration_credentials").select("secret_ciphertext").eq("organization_id",orgId).eq("connection_id",connection.id).single();
+  if(secretError)throw secretError;
+  const secret=await decryptIntegrationSecret(stored.secret_ciphertext),webhook=new URL(String(secret.webhook_url||""));
+  if(webhook.protocol!=="https:"||!(webhook.hostname==="webhook.office.com"||webhook.hostname.endsWith(".webhook.office.com")||webhook.hostname==="logic.azure.com"||webhook.hostname.endsWith(".logic.azure.com")))throw new Error("Invalid Microsoft Teams webhook destination");
+  const priority=(t:any)=>String(t.priority||"").toUpperCase();
+  const lines=tasks.slice(0,8).map((t:any)=>"• ["+priority(t)+"] "+String(t.title||"Excepción operativa").slice(0,160));
+  const message="STOCKPULSE · "+created+" nueva"+(created===1?" excepción":"s excepciones")+" operativa"+(created===1?"":"s")+"\\n"+lines.join("\\n")+(created>8?"\\n• Y "+(created-8)+" más.":"")+"\\nRevisa la cola de trabajo en STOCKPULSE antes de ejecutar acciones.";
+  const response=await fetch(webhook,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:message}),redirect:"error",signal:AbortSignal.timeout(12000)});
+  const body=await response.text();if(!response.ok)throw new Error("Microsoft Teams returned HTTP "+response.status+" "+body.slice(0,100));
+  const now=new Date().toISOString();
+  await db.from("integration_connections").update({last_synced_at:now,last_error:null,updated_at:now}).eq("organization_id",orgId).eq("id",connection.id);
+  await db.from("activity_events").insert({organization_id:orgId,actor_id:null,event_type:"integration_notification_sent",entity_type:"integration_connection",entity_id:connection.id,summary:"Microsoft Teams recibió "+created+" nuevas excepciones operativas",metadata:{provider:"microsoft_teams",run_id:runId,tasks_created:created}});
+  return {status:"sent",provider:"microsoft_teams"};
+ }catch(error){
+  const message=error instanceof Error?error.message:"Microsoft Teams notification failed";
+  console.error("STOCKPULSE Teams notification:",message);
+  return {status:"failed",message:message.slice(0,240)};
+ }
+}
+
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:corsHeaders});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405,headers:{...corsHeaders,"Allow":"POST, OPTIONS"}});
@@ -106,9 +133,9 @@ Deno.serve(async req=>{
     }
    }
    let created=0;if(tasks.length){const {data:inserted,error:ie}=await db.from("automation_tasks").upsert(tasks,{onConflict:"organization_id,idempotency_key",ignoreDuplicates:true}).select("id");if(ie)throw ie;created=inserted?.length||0}
-   const notification=await notifySlackForNewTasks(db,orgId,activeRun.id,tasks,created);
+   const notification=await notifySlackForNewTasks(db,orgId,activeRun.id,tasks,created);const teamsNotification=await notifyTeamsForNewTasks(db,orgId,activeRun.id,tasks,created);
    const {error:ue}=await db.from("automation_runs").update({status:"succeeded",finished_at:new Date().toISOString(),scanned_count:scanned,created_task_count:created}).eq("organization_id",orgId).eq("id",activeRun.id);if(ue)throw ue;currentRun=null;
-   summary.push({organization_id:orgId,scanned,created,enabled,thresholds:{replenishmentReviewDays,excessCoverageDays,supplierReliabilityThreshold,supplierMinOrders,supplierLateRatioThreshold,lateGraceDays},notification});
+   summary.push({organization_id:orgId,scanned,created,enabled,thresholds:{replenishmentReviewDays,excessCoverageDays,supplierReliabilityThreshold,supplierMinOrders,supplierLateRatioThreshold,lateGraceDays},notification,teamsNotification});
   }
   return json({ok:true,organizations:summary.length,summary});
  }catch(e){if(currentOrg&&currentRun)await db.from("automation_runs").update({status:"failed",finished_at:new Date().toISOString(),error_summary:String(e instanceof Error?e.message:e).slice(0,500)}).eq("organization_id",currentOrg).eq("id",currentRun);console.error("STOCKPULSE automation scheduler:",e);return json({error:e instanceof Error?e.message:"Unexpected error"},500)}
