@@ -47,7 +47,7 @@ async function graphJson(url:string,token:string) {
 async function upsertConnection(db:any,orgId:string,userId:string,tokenData:any,meta:any,item:any) {
   const keyRaw=Deno.env.get("INTEGRATION_ENCRYPTION_KEY")||"",keyBytes=decodeB64(keyRaw);
   if(keyBytes.length!==32)throw new Error("INTEGRATION_ENCRYPTION_KEY must be configured before connecting OneDrive.");
-  const secret={provider:"microsoft_onedrive",access_token:tokenData.access_token,refresh_token:tokenData.refresh_token,expires_at:Date.now()+Number(tokenData.expires_in||3600)*1000,drive_item_id:item.id,drive_id:item.parentReference?.driveId||"",file_name:item.name,share_url:meta.share_url,worksheet_name:meta.worksheet_name,range:meta.range};
+  const secret={provider:"microsoft_onedrive",access_token:tokenData.access_token,refresh_token:tokenData.refresh_token,expires_at:Date.now()+Number(tokenData.expires_in||3600)*1000,drive_item_id:item.id,drive_id:item.parentReference?.driveId||"",file_name:item.name,file_path:meta.file_path,worksheet_name:meta.worksheet_name,range:meta.range};
   const ciphertext=await encrypt(secret),displayName=txt(item.name)||"Excel Online";
   const {data:row,error}=await db.from("integration_connections").upsert({organization_id:orgId,provider:"microsoft_onedrive",display_name:displayName,status:"pending",granted_scopes:["offline_access","User.Read","Files.Read"],last_error:null,updated_at:new Date().toISOString()},{onConflict:"organization_id,provider,display_name"}).select("id,provider,display_name,status,last_synced_at,updated_at").single();
   if(error)throw error;
@@ -90,12 +90,12 @@ async function callback(req:Request) {
   try {
     const {data:member,error:memberError}=await db.from("organization_members").select("role").eq("organization_id",stateRow.organization_id).eq("user_id",stateRow.user_id).maybeSingle();
     if(memberError||!member||!["owner","admin"].includes(member.role))throw new Error("El usuario ya no tiene permisos de administrador en esta organización.");
-    const cfg=config(),tokenResponse=await fetch(cfg.token,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:cfg.clientId,client_secret:cfg.clientSecret,grant_type:"authorization_code",code,redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read.All"}),redirect:"error",signal:AbortSignal.timeout(20000)});
+    const cfg=config(),tokenResponse=await fetch(cfg.token,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:cfg.clientId,client_secret:cfg.clientSecret,grant_type:"authorization_code",code,redirect_uri:cfg.redirectUri,scope:"offline_access User.Read Files.Read"}),redirect:"error",signal:AbortSignal.timeout(20000)});
     const tokenData=await tokenResponse.json();
     if(!tokenResponse.ok||!tokenData.access_token||!tokenData.refresh_token)throw new Error("Microsoft no devolvió los tokens necesarios. Comprueba los permisos offline_access y el registro de la aplicación.");
     const meta=stateRow.metadata||{},filePath=validDrivePath(String(meta.file_path||""));
     const item=await graphJson("https://graph.microsoft.com/v1.0/me/drive/root:/"+graphPath(filePath)+":?$select=id,name,parentReference,file,webUrl",tokenData.access_token);
-    if(!item.id||!String(item.name||"").match(/\.(xlsx|xlsm)$/i))throw new Error("El enlace debe apuntar a un libro Excel .xlsx o .xlsm.");
+    if(!item.id||!String(item.name||"").match(/\.(xlsx|xlsm)$/i))throw new Error("La ruta debe apuntar a un libro Excel .xlsx o .xlsm.");
     const connection=await upsertConnection(db,stateRow.organization_id,stateRow.user_id,tokenData,meta,item);
     return appRedirect("connected","OneDrive conectado: "+connection.display_name);
   } catch(error) {
